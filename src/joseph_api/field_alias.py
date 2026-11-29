@@ -6,7 +6,7 @@ from typing import ClassVar
 class DataFieldAlias:
     """Standard field name constants for normalized data.
 
-    All data from various sources (TSL, AKShare, CSV) should be normalized
+    All data from various sources (a private vendor source, AKShare, CSV) should be normalized
     to these standard field names.
     """
 

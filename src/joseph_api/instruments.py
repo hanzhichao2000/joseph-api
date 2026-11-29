@@ -275,7 +275,7 @@ class Future(Instrument):
         multiplier: Contract multiplier (e.g., 10 for SHFE silver)
         maturity_date: Contract maturity/expiration date
         maturity_date_estimated: True if maturity_date is computed (e.g., from symbol regex),
-            False if from authoritative source (e.g., exchange infotable via TSL)
+            False if from authoritative source (e.g., exchange infotable via the private vendor source)
         contract_metadata_provenance: Optional helper classification for how contract metadata
             was sourced or defaulted
         margin_rate: Initial margin rate (e.g., 0.10 for 10%)
