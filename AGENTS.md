@@ -14,6 +14,7 @@ check_dir=$(mktemp -d)
 python3 tools/check_keywords.py keywords/public-boundary.txt .
 python3 -m venv "$check_dir/dev"
 "$check_dir/dev/bin/python" -m pip install -e '.[dev]'
+"$check_dir/dev/bin/pre-commit" run --all-files
 "$check_dir/dev/bin/ruff" check src tests
 "$check_dir/dev/bin/ruff" format --check src tests
 "$check_dir/dev/bin/mypy"

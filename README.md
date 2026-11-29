@@ -15,3 +15,11 @@ QuantLib instruments; conversion helpers, if wanted, live in an optional `joseph
 extra and never in the core package.
 
 Public contracts: https://github.com/hanzhichao2000/joseph-docs-public
+
+## Local hooks
+
+```sh
+pip install -e ".[dev]" && pre-commit install && pre-commit install --hook-type pre-push
+```
+
+`keywords/public-boundary.txt` holds publishable markers only; private-term scanning runs in the private hub on the PR head.
