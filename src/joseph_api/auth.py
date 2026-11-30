@@ -186,6 +186,12 @@ def resolve_auth(
     explicit_values: Mapping[str, str] = {} if explicit is None else explicit
     environment_values: Mapping[str, str] = os.environ if environment is None else environment
 
+    if not declaration.allow_environment:
+        for field in declaration.fields:
+            key = declaration.key(field)
+            if key in environment_values:
+                raise ValueError(f"Disallowed environment source: {key}")
+
     values: dict[str, str] = {}
     sources: dict[str, str] = {}
     for field in declaration.fields:
@@ -197,18 +203,12 @@ def resolve_auth(
         if (
             file_kind is not None
             and key in file_values
-            and (
-                key not in environment_values
-                or not declaration.allow_environment
-                or not declaration.allow_override
-            )
+            and (key not in environment_values or not declaration.allow_override)
         ):
             values[field] = file_values[key]
             sources[field] = file_kind
             continue
         if key in environment_values:
-            if not declaration.allow_environment:
-                raise ValueError(f"Disallowed environment source: {key}")
             values[field] = environment_values[key]
             sources[field] = "environment"
             continue

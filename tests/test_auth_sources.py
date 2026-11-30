@@ -147,16 +147,41 @@ def test_file_wins_over_environment_without_override(tmp_path: Path) -> None:
     assert credentials.field_sources == {"username": "file", "password": "file"}
 
 
-def test_environment_presence_without_opt_in_does_not_shadow_file(tmp_path: Path) -> None:
+def test_disallowed_environment_value_fails_even_when_the_file_has_the_field(
+    tmp_path: Path,
+) -> None:
     _write_config(tmp_path / "xdg" / "joseph" / ".env", _file_entries())
-    credentials = auth.resolve_auth(
-        _declaration(),
-        environment=_environment_entries(),
-        xdg_config_home=str(tmp_path / "xdg"),
-        home=tmp_path / "home",
-    )
-    assert credentials.field("username") == "file-account"
-    assert credentials.field("password") == "file-secret"
+    with pytest.raises(ValueError) as caught:
+        auth.resolve_auth(
+            _declaration(),
+            environment=_environment_entries(),
+            xdg_config_home=str(tmp_path / "xdg"),
+            home=tmp_path / "home",
+        )
+    message = str(caught.value)
+    assert "JOSEPH_EXAMPLE_USERNAME" in message
+    assert "environment" in message
+    for canary in ("file-account", "file-secret", "environment-account", "environment-secret"):
+        assert canary not in message
+
+
+def test_disallowed_environment_value_fails_even_with_explicit_and_file(
+    tmp_path: Path,
+) -> None:
+    _write_config(tmp_path / "xdg" / "joseph" / ".env", _file_entries())
+    with pytest.raises(ValueError) as caught:
+        auth.resolve_auth(
+            _declaration(),
+            explicit={"username": "explicit-account", "password": "explicit-secret"},
+            environment={"JOSEPH_EXAMPLE_USERNAME": "environment-account"},
+            xdg_config_home=str(tmp_path / "xdg"),
+            home=tmp_path / "home",
+        )
+    message = str(caught.value)
+    assert "JOSEPH_EXAMPLE_USERNAME" in message
+    assert "environment" in message
+    for canary in ("explicit-account", "explicit-secret", "environment-account"):
+        assert canary not in message
 
 
 def test_environment_overrides_file_only_with_opt_in(tmp_path: Path) -> None:
