@@ -1,5 +1,7 @@
+import copy
 import dataclasses
 import json
+import pickle
 from pathlib import Path
 
 import pytest
@@ -84,6 +86,24 @@ def test_no_dict_conversion_exists(tmp_path: Path) -> None:
     credentials, _ = _resolved(tmp_path)
     with pytest.raises(TypeError):
         dataclasses.asdict(credentials)  # type: ignore[arg-type]
+
+
+def test_credentials_refuse_serialization(tmp_path: Path) -> None:
+    credentials, _ = _resolved(tmp_path)
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        with pytest.raises(TypeError) as caught:
+            pickle.dumps(credentials, protocol=protocol)
+        message = str(caught.value)
+        for canary in _canaries():
+            assert canary not in message
+    with pytest.raises(TypeError) as caught:
+        copy.copy(credentials)
+    assert "serialization" in str(caught.value)
+    with pytest.raises(TypeError) as caught:
+        copy.deepcopy(credentials)
+    assert "serialization" in str(caught.value)
+    for canary in _canaries():
+        assert canary not in str(caught.value)
 
 
 def test_field_sources_view_is_read_only(tmp_path: Path) -> None:

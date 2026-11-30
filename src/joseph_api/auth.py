@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, NoReturn
 
 from joseph_api.env import Registry, config_path, read_shared_file
 
@@ -87,7 +87,8 @@ class Credentials:
 
     Values are held privately, never rendered by ``repr``/``str`` and never exposed as
     attributes, a mapping, or a dataclass-style dict conversion; ``field()`` is the only
-    accessor. Instances are immutable and do not support iteration or pickling.
+    accessor. Instances are immutable, do not support iteration, and refuse serialization:
+    pickling and copying raise ``TypeError`` instead of emitting the values.
     """
 
     __slots__ = ("_auth_source", "_sources", "_values", "fields")
@@ -133,6 +134,9 @@ class Credentials:
 
     def __delattr__(self, name: str) -> None:
         raise AttributeError("Credentials are immutable")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("Credentials do not support serialization")
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Credentials):
