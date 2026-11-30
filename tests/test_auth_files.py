@@ -96,15 +96,19 @@ def test_missing_file_and_absent_field_fails_closed_by_field_name(tmp_path: Path
 
 
 def test_controlled_mode_requires_the_shared_file(tmp_path: Path) -> None:
+    xdg = tmp_path / "xdg"
     with pytest.raises(ValueError) as caught:
         auth.resolve_auth(
             _declaration(),
             explicit={"username": "explicit-account", "password": "explicit-secret"},
             controlled=True,
-            xdg_config_home=str(tmp_path / "xdg"),
+            xdg_config_home=str(xdg),
             home=tmp_path / "home",
         )
-    assert "Missing required shared file" in str(caught.value)
+    message = str(caught.value)
+    assert "Missing required shared file" in message
+    assert str(xdg / "joseph" / ".env") in message
+    assert "explicit-secret" not in message
 
 
 def test_controlled_mode_resolves_from_the_shared_file(tmp_path: Path) -> None:
@@ -130,6 +134,10 @@ def test_group_readable_file_fails_without_chmod_or_content(tmp_path: Path) -> N
             xdg_config_home=str(tmp_path / "xdg"),
             home=tmp_path / "home",
         )
+    message = str(caught.value)
+    assert "Unsafe shared file" in message
+    assert str(config) in message
+    assert "xdg-account" not in message
     assert "xdg-secret" not in "".join(traceback.format_exception(caught.value))
     assert stat.S_IMODE(config.stat().st_mode) == 0o640
 
@@ -157,5 +165,10 @@ def test_unsafe_legacy_file_fails_closed(tmp_path: Path) -> None:
             xdg_config_home=str(tmp_path / "xdg"),
             home=tmp_path / "home",
         )
+    message = str(caught.value)
+    assert "Unsafe shared file" in message
+    assert str(legacy) in message
+    assert str(tmp_path / "xdg" / "joseph" / ".env") not in message
+    assert "legacy-secret" not in message
     assert "legacy-secret" not in "".join(traceback.format_exception(caught.value))
     assert stat.S_IMODE(legacy.stat().st_mode) == 0o644

@@ -159,6 +159,13 @@ class Credentials:
         )
 
 
+def _read_credential_file(path: Path, *, controlled: bool = False) -> dict[str, str] | None:
+    try:
+        return read_shared_file(path, controlled=controlled)
+    except ValueError as error:
+        raise ValueError(f"credential file {path}: {error}") from None
+
+
 def resolve_auth(
     declaration: AuthDeclaration,
     *,
@@ -175,12 +182,12 @@ def resolve_auth(
     file_values: dict[str, str] = {}
     file_kind: Literal["file", "legacy_file"] | None = None
     file_path: Path | None = None
-    read = read_shared_file(path, controlled=controlled)
+    read = _read_credential_file(path, controlled=controlled)
     if read is not None:
         file_values, file_kind, file_path = read, "file", path
     else:
         legacy = home_dir / ".joseph_core" / ".env"
-        read = read_shared_file(legacy)
+        read = _read_credential_file(legacy)
         if read is not None:
             file_values, file_kind, file_path = read, "legacy_file", legacy
 
