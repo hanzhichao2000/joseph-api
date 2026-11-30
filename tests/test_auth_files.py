@@ -1,3 +1,4 @@
+import os
 import stat
 import traceback
 from pathlib import Path
@@ -153,6 +154,42 @@ def test_foreign_owned_file_is_rejected(tmp_path: Path, monkeypatch: pytest.Monk
             home=tmp_path / "home",
         )
     assert "xdg-secret" not in "".join(traceback.format_exception(caught.value))
+
+
+def test_directory_at_selected_path_fails_closed(tmp_path: Path) -> None:
+    selected = tmp_path / "xdg" / "joseph" / ".env"
+    selected.mkdir(parents=True)
+    with pytest.raises(ValueError) as caught:
+        auth.resolve_auth(
+            _declaration(),
+            environment={},
+            xdg_config_home=str(tmp_path / "xdg"),
+            home=tmp_path / "home",
+        )
+    message = str(caught.value)
+    assert "Unsafe shared file" in message
+    assert str(selected) in message
+    assert "xdg-account" not in message
+    assert "xdg-secret" not in message
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires a POSIX FIFO")
+def test_fifo_at_selected_path_fails_closed(tmp_path: Path) -> None:
+    selected = tmp_path / "xdg" / "joseph" / ".env"
+    selected.parent.mkdir(parents=True)
+    os.mkfifo(selected, 0o600)
+    with pytest.raises(ValueError) as caught:
+        auth.resolve_auth(
+            _declaration(),
+            environment={},
+            xdg_config_home=str(tmp_path / "xdg"),
+            home=tmp_path / "home",
+        )
+    message = str(caught.value)
+    assert "Unsafe shared file" in message
+    assert str(selected) in message
+    assert "xdg-account" not in message
+    assert "xdg-secret" not in message
 
 
 def test_unsafe_legacy_file_fails_closed(tmp_path: Path) -> None:
