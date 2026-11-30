@@ -36,7 +36,7 @@ def test_module_knows_no_provider_or_field_literal() -> None:
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
-    providers = ("example", "tsl", "mini", "pilot", "dal", "alpha", "live")
+    providers = ("example", "sample", "mini", "pilot", "dal", "alpha", "live")
     fields = ("username", "password", "token", "api_key", "secret")
     for name in providers + fields:
         assert name not in literals
