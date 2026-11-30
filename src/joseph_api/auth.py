@@ -67,7 +67,7 @@ class AuthDeclaration:
 class AuthSource:
     """Receipt record of where a credential set was resolved from."""
 
-    kind: Literal["file", "legacy_file", "explicit", "environment"]
+    kind: Literal["file", "explicit", "environment"]
     path: str | None
     keys_present: tuple[str, ...]
 
@@ -184,16 +184,11 @@ def resolve_auth(
     xdg = xdg_config_home if xdg_config_home is not None else os.environ.get("XDG_CONFIG_HOME")
     path = config_path(xdg, home_dir)
     file_values: dict[str, str] = {}
-    file_kind: Literal["file", "legacy_file"] | None = None
+    file_kind: Literal["file"] | None = None
     file_path: Path | None = None
     read = _read_credential_file(path, controlled=controlled)
     if read is not None:
         file_values, file_kind, file_path = read, "file", path
-    else:
-        legacy = home_dir / ".joseph_core" / ".env"
-        read = _read_credential_file(legacy)
-        if read is not None:
-            file_values, file_kind, file_path = read, "legacy_file", legacy
 
     if registry is not None:
         registry.reserve(declaration.provider, declaration.prefix)
@@ -229,7 +224,7 @@ def resolve_auth(
             continue
         raise ValueError(f"Missing required credential field: {field} ({key})")
 
-    kind: Literal["file", "legacy_file", "explicit", "environment"]
+    kind: Literal["file", "explicit", "environment"]
     if file_kind is not None:
         kind = file_kind
     elif all(source == "explicit" for source in sources.values()):
