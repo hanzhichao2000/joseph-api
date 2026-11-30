@@ -11,7 +11,7 @@ Run from the repository root with Python 3.11 or newer. The development checks m
 
 ```sh
 check_dir=$(mktemp -d)
-python3 tools/check_keywords.py keywords/public-boundary.txt .
+joseph-dev check-keywords keywords/public-boundary.txt .
 python3 -m venv "$check_dir/dev"
 "$check_dir/dev/bin/python" -m pip install -e '.[dev]'
 "$check_dir/dev/bin/pre-commit" run --all-files
@@ -21,9 +21,7 @@ python3 -m venv "$check_dir/dev"
 "$check_dir/dev/bin/pytest" -q
 ```
 
-The public keyword check runs offline with the checker and publishable wordlist
-maintained in this repository during rollout. When the public docs source lands,
-record its exact revision before syncing the two files.
+The public keyword check uses the installed `joseph-dev` and the publishable wordlist.
 
 Run the checker from a clean checkout to reproduce CI. It reads paths from the
 Git index and content from the working tree. A run with local changes cannot
