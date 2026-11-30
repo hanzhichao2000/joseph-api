@@ -85,18 +85,22 @@ class AuthSource:
 class Credentials:
     """Resolved credential values, reachable only by field name.
 
-    Values are held privately, never rendered by ``repr``/``str`` and never exposed as
-    attributes, a mapping, or a dataclass-style dict conversion; ``field()`` is the only
-    accessor. Instances are immutable, do not support iteration, and refuse serialization:
-    pickling and copying raise ``TypeError`` instead of emitting the values.
+    Values are held privately in name-mangled slots as read-only mapping views, never
+    rendered by ``repr``/``str`` and never exposed as attributes, a mutable mapping, or a
+    dataclass-style dict conversion; ``field()`` is the only value accessor. Instances are
+    immutable, do not support iteration, and refuse serialization: pickling and copying
+    raise ``TypeError`` instead of emitting the values. Ordinary access, mutation,
+    iteration, and serialization are all refused; deliberate reflection such as reading the
+    name-mangled slots directly is not defended against, and even that reaches only a
+    read-only view.
     """
 
-    __slots__ = ("_auth_source", "_sources", "_values", "fields")
+    __slots__ = ("__auth_source", "__sources", "__values", "fields")
 
     fields: tuple[str, ...]
-    _values: dict[str, str]
-    _sources: dict[str, str]
-    _auth_source: AuthSource
+    __values: Mapping[str, str]
+    __sources: Mapping[str, str]
+    __auth_source: AuthSource
 
     def __init__(
         self,
@@ -106,26 +110,26 @@ class Credentials:
         auth_source: AuthSource,
     ) -> None:
         object.__setattr__(self, "fields", tuple(fields))
-        object.__setattr__(self, "_values", dict(values))
-        object.__setattr__(self, "_sources", dict(sources))
-        object.__setattr__(self, "_auth_source", auth_source)
+        object.__setattr__(self, "_Credentials__values", MappingProxyType(dict(values)))
+        object.__setattr__(self, "_Credentials__sources", MappingProxyType(dict(sources)))
+        object.__setattr__(self, "_Credentials__auth_source", auth_source)
 
     def field(self, name: str) -> str:
-        return self._values[name]
+        return self.__values[name]
 
     def source(self, name: str) -> str:
-        return self._sources[name]
+        return self.__sources[name]
 
     @property
     def field_sources(self) -> Mapping[str, str]:
-        return MappingProxyType(dict(self._sources))
+        return self.__sources
 
     @property
     def auth_source(self) -> AuthSource:
-        return self._auth_source
+        return self.__auth_source
 
     def __repr__(self) -> str:
-        return f"Credentials(fields={self.fields!r}, sources={dict(self._sources)!r})"
+        return f"Credentials(fields={self.fields!r}, sources={dict(self.__sources)!r})"
 
     __str__ = __repr__
 
@@ -143,18 +147,18 @@ class Credentials:
             return NotImplemented
         return (
             self.fields == other.fields
-            and self._values == other._values
-            and self._sources == other._sources
-            and self._auth_source == other._auth_source
+            and self.__values == other.__values
+            and self.__sources == other.__sources
+            and self.__auth_source == other.__auth_source
         )
 
     def __hash__(self) -> int:
         return hash(
             (
                 self.fields,
-                tuple(self._values.items()),
-                tuple(self._sources.items()),
-                self._auth_source,
+                tuple((name, self.__values[name]) for name in self.fields),
+                tuple((name, self.__sources[name]) for name in self.fields),
+                self.__auth_source,
             )
         )
 

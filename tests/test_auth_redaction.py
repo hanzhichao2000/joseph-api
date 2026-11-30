@@ -82,6 +82,55 @@ def test_manifest_view_contains_no_values(tmp_path: Path) -> None:
     assert credentials.auth_source.path == str(config)
 
 
+def test_values_are_not_exposed_as_an_attribute(tmp_path: Path) -> None:
+    credentials, _ = _resolved(tmp_path)
+    assert not hasattr(credentials, "_values")
+    assert not hasattr(credentials, "__values")
+    assert "_values" not in dir(credentials)
+    assert "__values" not in dir(credentials)
+    assert not hasattr(credentials, "_sources")
+    assert not hasattr(credentials, "_auth_source")
+
+
+def test_json_serialization_never_sees_values(tmp_path: Path) -> None:
+    credentials, _ = _resolved(tmp_path)
+    with pytest.raises(TypeError):
+        json.dumps(credentials)
+    rendered = json.dumps(credentials, default=str)
+    for canary in _canaries():
+        assert canary not in rendered
+    with pytest.raises(TypeError):
+        vars(credentials)
+
+
+def test_reflection_reaches_only_a_read_only_view(tmp_path: Path) -> None:
+    credentials, _ = _resolved(tmp_path)
+    reflected = credentials._Credentials__values
+    assert reflected["username"] == "file-account"
+    with pytest.raises(TypeError):
+        reflected["username"] = "canary-value"
+
+
+def test_equal_instances_have_equal_hashes_regardless_of_mapping_order(
+    tmp_path: Path,
+) -> None:
+    record = auth.AuthSource(kind="explicit", path=None, keys_present=("username", "password"))
+    first = auth.Credentials(
+        ("username", "password"),
+        {"username": "canary-account", "password": "canary-secret"},
+        {"username": "explicit", "password": "explicit"},
+        record,
+    )
+    second = auth.Credentials(
+        ("username", "password"),
+        {"password": "canary-secret", "username": "canary-account"},
+        {"password": "explicit", "username": "explicit"},
+        record,
+    )
+    assert first == second
+    assert hash(first) == hash(second)
+
+
 def test_no_dict_conversion_exists(tmp_path: Path) -> None:
     credentials, _ = _resolved(tmp_path)
     with pytest.raises(TypeError):
