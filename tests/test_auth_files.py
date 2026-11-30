@@ -28,17 +28,8 @@ def _xdg_file_entries() -> dict[str, str]:
     }
 
 
-def _legacy_file_entries() -> dict[str, str]:
-    return {
-        "JOSEPH_EXAMPLE_USERNAME": "legacy-account",
-        "JOSEPH_EXAMPLE_PASSWORD": "legacy-secret",
-    }
-
-
-def test_xdg_file_shadows_legacy(tmp_path: Path) -> None:
+def test_xdg_file_is_used(tmp_path: Path) -> None:
     config = _write_config(tmp_path / "xdg" / "joseph" / ".env", _xdg_file_entries())
-    legacy = _write_config(tmp_path / "home" / ".joseph_core" / ".env", _legacy_file_entries())
-    legacy.chmod(0o644)  # unsafe: would fail if the legacy file were read
     credentials = auth.resolve_auth(
         _declaration(),
         environment={},
@@ -52,20 +43,15 @@ def test_xdg_file_shadows_legacy(tmp_path: Path) -> None:
     assert credentials.auth_source.path == str(config)
 
 
-def test_legacy_file_is_used_when_xdg_absent(tmp_path: Path) -> None:
-    legacy = _write_config(tmp_path / "home" / ".joseph_core" / ".env", _legacy_file_entries())
-    credentials = auth.resolve_auth(
-        _declaration(),
-        environment={},
-        xdg_config_home=str(tmp_path / "xdg"),
-        home=tmp_path / "home",
-    )
-    assert credentials.field("username") == "legacy-account"
-    assert credentials.field("password") == "legacy-secret"
-    assert credentials.source("username") == "legacy_file"
-    assert credentials.field_sources == {"username": "legacy_file", "password": "legacy_file"}
-    assert credentials.auth_source.kind == "legacy_file"
-    assert credentials.auth_source.path == str(legacy)
+def test_legacy_file_is_not_read_when_xdg_absent(tmp_path: Path) -> None:
+    _write_config(tmp_path / "home" / ".joseph_core" / ".env", _xdg_file_entries())
+    with pytest.raises(ValueError, match="Missing required credential field"):
+        auth.resolve_auth(
+            _declaration(),
+            environment={},
+            xdg_config_home=str(tmp_path / "xdg"),
+            home=tmp_path / "home",
+        )
 
 
 def test_missing_file_in_ordinary_mode_continues_with_explicit(tmp_path: Path) -> None:
@@ -190,22 +176,3 @@ def test_fifo_at_selected_path_fails_closed(tmp_path: Path) -> None:
     assert str(selected) in message
     assert "xdg-account" not in message
     assert "xdg-secret" not in message
-
-
-def test_unsafe_legacy_file_fails_closed(tmp_path: Path) -> None:
-    legacy = _write_config(tmp_path / "home" / ".joseph_core" / ".env", _legacy_file_entries())
-    legacy.chmod(0o644)
-    with pytest.raises(ValueError) as caught:
-        auth.resolve_auth(
-            _declaration(),
-            environment={},
-            xdg_config_home=str(tmp_path / "xdg"),
-            home=tmp_path / "home",
-        )
-    message = str(caught.value)
-    assert "Unsafe shared file" in message
-    assert str(legacy) in message
-    assert str(tmp_path / "xdg" / "joseph" / ".env") not in message
-    assert "legacy-secret" not in message
-    assert "legacy-secret" not in "".join(traceback.format_exception(caught.value))
-    assert stat.S_IMODE(legacy.stat().st_mode) == 0o644
