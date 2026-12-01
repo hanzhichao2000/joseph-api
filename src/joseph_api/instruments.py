@@ -1,4 +1,4 @@
-"""Instrument classes and registry for the joseph-core quantitative trading platform.
+"""Instrument classes and registry for the frozen monolith quantitative trading platform.
 
 Design:
 - Instrument: Base class for all tradable instruments

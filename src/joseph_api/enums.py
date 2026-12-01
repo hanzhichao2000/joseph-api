@@ -1,4 +1,4 @@
-"""Enumerations for the joseph-core trading platform."""
+"""Enumerations for the frozen monolith trading platform."""
 
 from enum import StrEnum
 
