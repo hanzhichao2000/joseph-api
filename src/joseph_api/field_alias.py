@@ -62,6 +62,8 @@ class DataFieldAlias:
     HIGH = "high"
     LOW = "low"
     CLOSE = "close"
+    ADJ_CLOSE = "adj_close"
+    EXTRA = "extra"
     SETTLE = "settle"
     PRE_SETTLE = "pre_settle"
 
@@ -159,6 +161,8 @@ class DataFieldAlias:
         HIGH,
         LOW,
         CLOSE,
+        ADJ_CLOSE,
+        EXTRA,
         SETTLE,
         PRE_SETTLE,
         VOLUME,
