@@ -9,7 +9,7 @@ description = "Shared data model and API for the joseph-* family: instruments, m
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["pydantic>=2.12.5"]
-license = { text = "Proprietary - license to be decided by the owner" }
+license = { text = "Apache-2.0" }
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff==0.17.6", "mypy==2.4.1", "pre-commit>=3"]
