@@ -20,6 +20,7 @@ class Exchange(StrEnum):
     SZSE = "SZSE"  # Shenzhen Stock Exchange
     HKEX = "HKEX"  # Hong Kong Exchanges and Clearing
     NYSE = "NYSE"  # New York Stock Exchange
+    NYSE_ARCA = "NYSE_ARCA"  # NYSE Arca exchange
     NASDAQ = "NASDAQ"  # NASDAQ Stock Market
 
 
@@ -57,5 +58,6 @@ EXCHANGE_DEFAULT_CURRENCY: dict["Exchange", Currency] = {
     Exchange.SZSE: Currency.CNY,
     Exchange.HKEX: Currency.HKD,
     Exchange.NYSE: Currency.USD,
+    Exchange.NYSE_ARCA: Currency.USD,
     Exchange.NASDAQ: Currency.USD,
 }

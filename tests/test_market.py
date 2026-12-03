@@ -5,7 +5,9 @@ import pytest
 from pydantic import ValidationError
 
 from joseph_api import Bar, Exchange, Fee, Margin, Settlement, Tick
+from joseph_api.enums import EXCHANGE_DEFAULT_CURRENCY, Currency
 from joseph_api.market import _require_finite_or_nan
+from joseph_api.symbol_utils import parse_internal_symbol
 
 
 def test_bar_missing_volume_is_nan():
@@ -20,6 +22,34 @@ def test_bar_missing_volume_is_nan():
         close=1.5,
     )
     assert math.isnan(bar.volume) and math.isnan(bar.open_interest)
+    assert math.isnan(bar.adj_close)
+    assert bar.extra == {}
+
+
+def test_bar_adjusted_close_and_extension_are_independent():
+    base = {
+        "symbol": "IF2412",
+        "exchange": Exchange.CFFEX,
+        "start": datetime(2024, 1, 2, 9, 30),
+        "end": datetime(2024, 1, 2, 9, 35),
+        "open": 1.0,
+        "high": 2.0,
+        "low": 0.5,
+        "close": 1.5,
+    }
+    bar = Bar(**base, adj_close=1.25, open_interest=0, extra={"settle": 1.4})
+    assert (bar.close, bar.adj_close, bar.open_interest) == (1.5, 1.25, 0)
+    assert bar.extra == {"settle": 1.4}
+    missing = Bar(**base, adj_close=None, open_interest=None)
+    assert math.isnan(missing.adj_close) and math.isnan(missing.open_interest)
+    assert missing.extra == {}
+    with pytest.raises(ValidationError):
+        Bar(**base, extra='{"settle": 1.4}')
+
+
+def test_nyse_arca_has_distinct_identity_and_usd():
+    assert parse_internal_symbol("NYSE_ARCA.SPY") == (Exchange.NYSE_ARCA, "SPY")
+    assert EXCHANGE_DEFAULT_CURRENCY[Exchange.NYSE_ARCA] == Currency.USD
 
 
 def test_account_dtos_carry_provenance():

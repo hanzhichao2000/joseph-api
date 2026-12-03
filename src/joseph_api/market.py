@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from joseph_api.enums import Exchange
 from joseph_api.symbol_utils import exchange_from_code
@@ -33,11 +33,13 @@ class Bar(_Dto):
     high: float
     low: float
     close: float
+    adj_close: float = math.nan
     volume: float = math.nan
     open_interest: float = math.nan
     freq: str = "1d"
+    extra: dict[str, JsonValue] = Field(default_factory=dict)
 
-    @field_validator("volume", "open_interest", mode="before")
+    @field_validator("adj_close", "volume", "open_interest", mode="before")
     @classmethod
     def _numeric(cls, v: object) -> float:
         return _require_finite_or_nan(v)  # type: ignore[arg-type]
