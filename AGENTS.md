@@ -12,8 +12,8 @@ Run from the repository root with Python 3.11 or newer. The development checks m
 ```sh
 check_dir=$(mktemp -d)
 joseph-dev check-keywords keywords/public-boundary.txt .
-python3 -m venv "$check_dir/dev"
-"$check_dir/dev/bin/python" -m pip install -e '.[dev]'
+uv lock --check
+UV_PROJECT_ENVIRONMENT="$check_dir/dev" uv sync --locked --extra dev
 "$check_dir/dev/bin/pre-commit" run --all-files
 "$check_dir/dev/bin/ruff" check src tests
 "$check_dir/dev/bin/ruff" format --check src tests
@@ -31,7 +31,7 @@ Build the wheel from the checkout and verify it in a separate, fresh environment
 Run the import check outside the source tree.
 
 ```sh
-"$check_dir/dev/bin/python" -m pip wheel --no-deps --wheel-dir "$check_dir/wheels" .
+uv build --wheel --out-dir "$check_dir/wheels" .
 python3 -m venv "$check_dir/clean"
 (
   set -e
@@ -41,10 +41,22 @@ python3 -m venv "$check_dir/clean"
 )
 ```
 
-Downstream repositories pin `joseph-api` in their dependency metadata to a full,
-immutable Git commit SHA. Consumers that need new API behavior, such as the option-row DTOs
-from [joseph-api PR #10](https://github.com/hanzhichao2000/joseph-api/pull/10),
-update their pin after the API PR merges, using the full SHA of the merged commit.
+## Dependencies and releases
+
+Downstream repositories pin `joseph-api` to the full commit SHA of a released tag, never to a
+branch or a version range. Read the current pins in each consumer's `pyproject.toml`; they move
+only in that consumer's release pull request, after the tag exists. The dependency policy is the
+`jeco-dependency-versioning` skill in `joseph-dev`.
+
+A release is one `release/vX.Y.Z` pull request from `main` that carries the version bump and
+any re-pin. After it merges and the `main` CI is green on the merge commit, place the annotated
+`vX.Y.Z` tag on that commit and create the GitHub Release with the changes since the previous
+tag, the resolved dependency SHAs and the CI run. Bump the patch level when nothing of the API
+changed, the minor level for backward-compatible API additions, and the major level for a
+breaking change or a large rewrite. Never push a version bump to `main` directly.
+
+Declare third-party dependencies with `>=` lower bounds; exact versions live in `uv.lock`.
+Regenerate the lock in the same change as a dependency edit; CI fails when the lock is stale.
 
 ## Public contributions
 
