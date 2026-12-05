@@ -19,7 +19,7 @@ Public contracts: https://github.com/hanzhichao2000/joseph-docs-public
 ## Local hooks
 
 ```sh
-pip install -e ".[dev]" && pre-commit install && pre-commit install --hook-type pre-push
+uv sync --locked --extra dev && .venv/bin/pre-commit install && .venv/bin/pre-commit install --hook-type pre-push
 ```
 
 `keywords/public-boundary.txt` holds publishable markers only; private-term scanning runs in the private hub on the PR head.
