@@ -53,6 +53,15 @@ def test_fill_requires_all_fill_fields(fill: ExecutionReport, missing: str) -> N
         ExecutionReport.model_validate(data)
 
 
+@pytest.mark.parametrize("field", ["price", "quantity"])
+@pytest.mark.parametrize("value", [0, -1])
+def test_fill_rejects_non_positive_values(fill: ExecutionReport, field: str, value: float) -> None:
+    data = fill.model_dump(mode="json")
+    data[field] = value
+    with pytest.raises(ValidationError):
+        ExecutionReport.model_validate(data)
+
+
 @pytest.mark.parametrize("kind", [kind for kind in ExecutionReportKind if kind != "fill"])
 @pytest.mark.parametrize("field", ["price", "quantity", "trading_day"])
 def test_non_fill_rejects_fill_fields(
@@ -108,4 +117,10 @@ def test_venue_public_names_unchanged() -> None:
         "model_validator",
     }
     assert {name for name in vars(venue) if not name.startswith("_")} == expected
-    assert not expected.intersection(name for name in vars(execution) if not name.startswith("_"))
+    defined = {
+        name
+        for name in expected
+        if getattr(getattr(venue, name), "__module__", None) == venue.__name__
+    }
+    defined |= {"VenueSide", "VenueOffset", "RecoveryDirection"}
+    assert not defined.intersection(name for name in vars(execution) if not name.startswith("_"))
