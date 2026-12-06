@@ -4,7 +4,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from joseph_api.market import _Dto
 
@@ -20,11 +20,18 @@ class OrderCommand(_Dto):
     side: OrderSide
     offset: OrderOffset
     type: OrderType
-    quantity: float = Field(gt=0)
-    price: float | None = Field(default=None, gt=0)
+    quantity: float = Field(gt=0, allow_inf_nan=False)
+    price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     timing: OrderTiming
     as_of: datetime
     after: tuple[str, ...] = ()
+
+    @field_validator("after")
+    @classmethod
+    def _after_names_orders(cls, after: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not order_id for order_id in after):
+            raise ValueError("after names an empty order id")
+        return after
 
 
 class ExecutionReportKind(StrEnum):
@@ -36,14 +43,14 @@ class ExecutionReportKind(StrEnum):
 
 
 class ExecutionReport(_Dto):
-    report_id: str
-    order_id: str
+    report_id: str = Field(min_length=1)
+    order_id: str = Field(min_length=1)
     kind: ExecutionReportKind
-    gateway_id: str
+    gateway_id: str = Field(min_length=1)
     venue_clock: datetime
     reason: str | None = None
-    price: float | None = None
-    quantity: float | None = None
+    price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    quantity: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     trading_day: date | None = None
 
     @model_validator(mode="after")
@@ -51,7 +58,7 @@ class ExecutionReport(_Dto):
         if self.kind is ExecutionReportKind.FILL:
             if self.price is None or self.quantity is None or self.trading_day is None:
                 raise ValueError("fill requires price, quantity and trading_day")
-            if self.price <= 0 or self.quantity <= 0:
+            if not self.price > 0 or not self.quantity > 0:
                 raise ValueError("fill price and quantity must be positive")
         elif any(value is not None for value in (self.price, self.quantity, self.trading_day)):
             raise ValueError("only fill reports can include price, quantity or trading_day")

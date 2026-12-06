@@ -124,3 +124,36 @@ def test_venue_public_names_unchanged() -> None:
     }
     defined |= {"VenueSide", "VenueOffset", "RecoveryDirection"}
     assert not defined.intersection(name for name in vars(execution) if not name.startswith("_"))
+
+
+@pytest.mark.parametrize("field", ["quantity", "price"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_order_rejects_non_finite_numbers(order: OrderCommand, field: str, value: float) -> None:
+    data = order.model_dump()
+    data[field] = value
+    with pytest.raises(ValidationError):
+        OrderCommand.model_validate(data)
+
+
+@pytest.mark.parametrize("field", ["price", "quantity"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_fill_rejects_non_finite_numbers(fill: ExecutionReport, field: str, value: float) -> None:
+    data = fill.model_dump()
+    data[field] = value
+    with pytest.raises(ValidationError):
+        ExecutionReport.model_validate(data)
+
+
+@pytest.mark.parametrize("field", ["report_id", "order_id", "gateway_id"])
+def test_report_identifiers_are_not_empty(fill: ExecutionReport, field: str) -> None:
+    data = fill.model_dump()
+    data[field] = ""
+    with pytest.raises(ValidationError):
+        ExecutionReport.model_validate(data)
+
+
+def test_command_after_names_no_empty_order(order: OrderCommand) -> None:
+    data = order.model_dump()
+    data["after"] = ("close", "")
+    with pytest.raises(ValidationError):
+        OrderCommand.model_validate(data)
