@@ -4,6 +4,15 @@ from joseph_api.auth import AuthDeclaration, AuthSource, Credentials, resolve_au
 from joseph_api.canonical_hash import canonical_json_bytes, canonical_sha256
 from joseph_api.cost import CostConfig, ProductCostConfig
 from joseph_api.enums import EXCHANGE_DEFAULT_CURRENCY, AssetType, Currency, Exchange
+from joseph_api.execution import (
+    ExecutionReport,
+    ExecutionReportKind,
+    OrderCommand,
+    OrderOffset,
+    OrderSide,
+    OrderTiming,
+    OrderType,
+)
 from joseph_api.field_alias import DataFieldAlias
 from joseph_api.instruments import Future, Instrument, InstrumentRegistry, Option, Stock
 from joseph_api.market import (
@@ -30,6 +39,8 @@ __all__ = [
     "Currency",
     "DataFieldAlias",
     "Exchange",
+    "ExecutionReport",
+    "ExecutionReportKind",
     "Fee",
     "Future",
     "Instrument",
@@ -39,6 +50,11 @@ __all__ = [
     "OptionBar",
     "OptionContract",
     "OptionGreek",
+    "OrderCommand",
+    "OrderOffset",
+    "OrderSide",
+    "OrderTiming",
+    "OrderType",
     "ProductCostConfig",
     "RevisionFile",
     "RevisionRecord",

@@ -1,0 +1,126 @@
+from datetime import date, datetime
+
+import pytest
+from pydantic import ValidationError
+
+from joseph_api import ExecutionReport, ExecutionReportKind, OrderCommand, execution, venue
+
+
+@pytest.fixture
+def order() -> OrderCommand:
+    return OrderCommand(
+        order_id="order-1",
+        symbol="ABC",
+        side="BUY",
+        offset="OPEN",
+        type="LIMIT",
+        quantity=2,
+        timing="next_open",
+        as_of=datetime(2026, 1, 2, 12),
+    )
+
+
+@pytest.fixture
+def fill() -> ExecutionReport:
+    return ExecutionReport(
+        report_id="report-1",
+        order_id="order-1",
+        kind=ExecutionReportKind.FILL,
+        gateway_id="gateway-1",
+        venue_clock=datetime(2026, 1, 3, 9),
+        price=10,
+        quantity=2,
+        trading_day=date(2026, 1, 3),
+    )
+
+
+@pytest.mark.parametrize("fixture_name", ["order", "fill"])
+def test_round_trip_and_unknown_fields(fixture_name: str, request: pytest.FixtureRequest) -> None:
+    model = request.getfixturevalue(fixture_name)
+    data = model.model_dump(mode="json")
+    assert type(model).model_validate(data) == model
+    with pytest.raises(ValidationError):
+        type(model).model_validate({**data, "unexpected": True})
+    with pytest.raises(ValidationError):
+        model.order_id = "changed"
+
+
+@pytest.mark.parametrize("missing", ["price", "quantity", "trading_day"])
+def test_fill_requires_all_fill_fields(fill: ExecutionReport, missing: str) -> None:
+    data = fill.model_dump(mode="json")
+    data[missing] = None
+    with pytest.raises(ValidationError):
+        ExecutionReport.model_validate(data)
+
+
+@pytest.mark.parametrize("field", ["price", "quantity"])
+@pytest.mark.parametrize("value", [0, -1])
+def test_fill_rejects_non_positive_values(fill: ExecutionReport, field: str, value: float) -> None:
+    data = fill.model_dump(mode="json")
+    data[field] = value
+    with pytest.raises(ValidationError):
+        ExecutionReport.model_validate(data)
+
+
+@pytest.mark.parametrize("kind", [kind for kind in ExecutionReportKind if kind != "fill"])
+@pytest.mark.parametrize("field", ["price", "quantity", "trading_day"])
+def test_non_fill_rejects_fill_fields(
+    fill: ExecutionReport, kind: ExecutionReportKind, field: str
+) -> None:
+    data = fill.model_dump(mode="json")
+    data.update(kind=kind, price=None, quantity=None, trading_day=None)
+    data[field] = "2026-01-03" if field == "trading_day" else 1
+    with pytest.raises(ValidationError):
+        ExecutionReport.model_validate(data)
+
+
+def test_after_default_and_round_trip(order: OrderCommand) -> None:
+    assert order.after == ()
+    dependent = order.model_copy(update={"after": ("one", "two", "three")})
+    assert OrderCommand.model_validate(dependent.model_dump(mode="json")) == dependent
+
+
+@pytest.mark.parametrize("field", ["order_id", "symbol", "quantity", "price"])
+def test_order_constraints(order: OrderCommand, field: str) -> None:
+    data = order.model_dump(mode="json")
+    data[field] = "" if field in {"order_id", "symbol"} else 0
+    with pytest.raises(ValidationError):
+        OrderCommand.model_validate(data)
+
+
+def test_venue_public_names_unchanged() -> None:
+    expected = {
+        "Any",
+        "BaseModel",
+        "ConfigDict",
+        "Field",
+        "Literal",
+        "RecoveryAccountSnapshot",
+        "RecoveryApplicationEvidence",
+        "RecoveryCommandState",
+        "RecoveryDirection",
+        "RecoveryPositionSnapshot",
+        "RecoveryQueryResult",
+        "RecoveryQueryStatus",
+        "RecoveryReadiness",
+        "RecoveryScope",
+        "StrEnum",
+        "VenueExecutionObservation",
+        "VenueOffset",
+        "VenueOrderKind",
+        "VenueOrderObservation",
+        "VenueReport",
+        "VenueReportKind",
+        "VenueSide",
+        "date",
+        "datetime",
+        "model_validator",
+    }
+    assert {name for name in vars(venue) if not name.startswith("_")} == expected
+    defined = {
+        name
+        for name in expected
+        if getattr(getattr(venue, name), "__module__", None) == venue.__name__
+    }
+    defined |= {"VenueSide", "VenueOffset", "RecoveryDirection"}
+    assert not defined.intersection(name for name in vars(execution) if not name.startswith("_"))

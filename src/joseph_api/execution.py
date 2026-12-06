@@ -1,0 +1,58 @@
+"""Immutable execution commands and gateway reports."""
+
+from datetime import date, datetime
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import Field, model_validator
+
+from joseph_api.market import _Dto
+
+OrderTiming = Literal["same_close", "next_open"]
+OrderSide = Literal["BUY", "SELL"]
+OrderOffset = Literal["OPEN", "CLOSE", "CLOSE_TODAY", "CLOSE_YESTERDAY"]
+OrderType = Literal["MARKET", "LIMIT"]
+
+
+class OrderCommand(_Dto):
+    order_id: str = Field(min_length=1)
+    symbol: str = Field(min_length=1)
+    side: OrderSide
+    offset: OrderOffset
+    type: OrderType
+    quantity: float = Field(gt=0)
+    price: float | None = Field(default=None, gt=0)
+    timing: OrderTiming
+    as_of: datetime
+    after: tuple[str, ...] = ()
+
+
+class ExecutionReportKind(StrEnum):
+    RECEIVED = "received"
+    PLACED = "placed"
+    FILL = "fill"
+    REJECT = "reject"
+    CANCEL = "cancel"
+
+
+class ExecutionReport(_Dto):
+    report_id: str
+    order_id: str
+    kind: ExecutionReportKind
+    gateway_id: str
+    venue_clock: datetime
+    reason: str | None = None
+    price: float | None = None
+    quantity: float | None = None
+    trading_day: date | None = None
+
+    @model_validator(mode="after")
+    def validate_fill(self) -> "ExecutionReport":
+        if self.kind is ExecutionReportKind.FILL:
+            if self.price is None or self.quantity is None or self.trading_day is None:
+                raise ValueError("fill requires price, quantity and trading_day")
+            if self.price <= 0 or self.quantity <= 0:
+                raise ValueError("fill price and quantity must be positive")
+        elif any(value is not None for value in (self.price, self.quantity, self.trading_day)):
+            raise ValueError("only fill reports can include price, quantity or trading_day")
+        return self
