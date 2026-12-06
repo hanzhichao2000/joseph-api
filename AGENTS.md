@@ -43,10 +43,13 @@ python3 -m venv "$check_dir/clean"
 
 ## Dependencies and releases
 
-Downstream repositories pin `joseph-api` to the full commit SHA of a released tag, never to a
-branch or a version range. Read the current pins in each consumer's `pyproject.toml`; they move
-only in that consumer's release pull request, after the tag exists. The dependency policy is the
-`jeco-dependency-versioning` skill in `joseph-dev`.
+Downstream repositories pin `joseph-api` to a full commit SHA, never to a branch or a version
+range: of a released tag, or, until the owner confirms the formal review (the dev phase), of a
+commit on this repository's `main` whose `main` CI is green. Read the current pins in each
+consumer's `pyproject.toml`; they move in that consumer's release pull request after the tag
+exists or, in the dev phase, in an ordinary pull request that records the SHA and the upstream
+pull request. In the dev phase no version bump, tag or Release is produced. The dependency policy
+is the `jeco-dependency-versioning` skill in `joseph-dev`.
 
 A release is one `release/vX.Y.Z` pull request from `main` that carries the version bump and
 any re-pin. After it merges and the `main` CI is green on the merge commit, place the annotated
