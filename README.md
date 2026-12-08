@@ -14,6 +14,11 @@ QuantLib: `Option` carries `exercise_style` (CFFEX index options are European) s
 QuantLib instruments; conversion helpers, if wanted, live in an optional `joseph-api[quantlib]`
 extra and never in the core package.
 
+`ExecutionReport` optionally carries a nonnegative `fee` on fills and optional
+`SyntheticFillMetadata` describing the synthesis method, unmet constraints, actual VWAP
+(volume-weighted average price) deviation in basis points, and review warning. These fields
+are optional for compatibility with existing venue reports; non-fill reports cannot carry them.
+
 Public contracts: https://github.com/hanzhichao2000/joseph-docs-public
 
 ## Local hooks

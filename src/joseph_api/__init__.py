@@ -12,6 +12,7 @@ from joseph_api.execution import (
     OrderSide,
     OrderTiming,
     OrderType,
+    SyntheticFillMetadata,
 )
 from joseph_api.field_alias import DataFieldAlias
 from joseph_api.instruments import Future, Instrument, InstrumentRegistry, Option, Stock
@@ -61,6 +62,7 @@ __all__ = [
     "RevisionWindow",
     "Settlement",
     "Stock",
+    "SyntheticFillMetadata",
     "Tick",
     "TradingCalendar",
     "canonical_json_bytes",
