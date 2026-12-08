@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime
 
 import pytest
@@ -86,6 +87,22 @@ def test_order_constraints(order: OrderCommand, field: str) -> None:
     data[field] = "" if field in {"order_id", "symbol"} else 0
     with pytest.raises(ValidationError):
         OrderCommand.model_validate(data)
+
+
+def test_legacy_fill_serializes_without_new_fields(fill: ExecutionReport) -> None:
+    expected = {
+        "report_id": "report-1",
+        "order_id": "order-1",
+        "kind": "fill",
+        "gateway_id": "gateway-1",
+        "venue_clock": "2026-01-03T09:00:00",
+        "reason": None,
+        "price": 10.0,
+        "quantity": 2.0,
+        "trading_day": "2026-01-03",
+    }
+    assert fill.model_dump(mode="json") == expected
+    assert json.loads(fill.model_dump_json()) == expected
 
 
 def test_fill_fee_and_synthetic_metadata_round_trip(fill: ExecutionReport) -> None:

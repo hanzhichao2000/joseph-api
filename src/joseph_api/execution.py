@@ -59,8 +59,12 @@ class ExecutionReport(_Dto):
     price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     quantity: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     trading_day: date | None = None
-    fee: float | None = Field(default=None, ge=0, allow_inf_nan=False)
-    synthetic: SyntheticFillMetadata | None = None
+    fee: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
+    synthetic: SyntheticFillMetadata | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_fill(self) -> "ExecutionReport":
