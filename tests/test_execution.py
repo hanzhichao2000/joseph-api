@@ -88,6 +88,28 @@ def test_order_constraints(order: OrderCommand, field: str) -> None:
         OrderCommand.model_validate(data)
 
 
+def test_fill_fee_and_synthetic_metadata_round_trip(fill: ExecutionReport) -> None:
+    data = fill.model_dump() | {
+        "fee": 0.0,
+        "synthetic": {
+            "method": "greedy",
+            "unmet_constraints": ["volume"],
+            "price_deviation_bps": 0.0,
+            "review_warning": True,
+        },
+    }
+    report = ExecutionReport.model_validate(data)
+    assert ExecutionReport.model_validate_json(report.model_dump_json()) == report
+    assert report.fee == 0
+    assert report.synthetic.review_warning
+    with pytest.raises(ValidationError):
+        ExecutionReport.model_validate(data | {"fee": -0.01})
+    with pytest.raises(ValidationError):
+        ExecutionReport.model_validate(
+            data | {"kind": "placed", "price": None, "quantity": None, "trading_day": None}
+        )
+
+
 def test_venue_public_names_unchanged() -> None:
     expected = {
         "Any",

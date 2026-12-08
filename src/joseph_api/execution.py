@@ -42,6 +42,13 @@ class ExecutionReportKind(StrEnum):
     CANCEL = "cancel"
 
 
+class SyntheticFillMetadata(_Dto):
+    method: Literal["greedy", "sample"]
+    unmet_constraints: tuple[str, ...] = ()
+    price_deviation_bps: float = Field(allow_inf_nan=False)
+    review_warning: bool = False
+
+
 class ExecutionReport(_Dto):
     report_id: str = Field(min_length=1)
     order_id: str = Field(min_length=1)
@@ -52,6 +59,8 @@ class ExecutionReport(_Dto):
     price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     quantity: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     trading_day: date | None = None
+    fee: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    synthetic: SyntheticFillMetadata | None = None
 
     @model_validator(mode="after")
     def validate_fill(self) -> "ExecutionReport":
@@ -60,6 +69,9 @@ class ExecutionReport(_Dto):
                 raise ValueError("fill requires price, quantity and trading_day")
             if not self.price > 0 or not self.quantity > 0:
                 raise ValueError("fill price and quantity must be positive")
-        elif any(value is not None for value in (self.price, self.quantity, self.trading_day)):
-            raise ValueError("only fill reports can include price, quantity or trading_day")
+        elif any(
+            value is not None
+            for value in (self.price, self.quantity, self.trading_day, self.fee, self.synthetic)
+        ):
+            raise ValueError("only fill reports can include fill fields")
         return self
