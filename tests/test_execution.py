@@ -263,3 +263,7 @@ def test_order_book_snapshot_round_trip_and_missing_values() -> None:
         OrderBookPosition(symbol="IF", current_long=float("inf"))
     with pytest.raises(ValidationError):
         OrderBookMargin(account_id="account-1", margin_max=float("inf"))
+    with pytest.raises(ValidationError):
+        OrderBookPosition(symbol="IF", current_long={"not": "a number"})
+    with pytest.raises(ValidationError):
+        OrderBookMargin(account_id="account-1", margin_max=["not", "a", "number"])

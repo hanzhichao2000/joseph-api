@@ -53,7 +53,10 @@ class PhysicalOrder(OrderCommand):
 def _missing_float(value: object) -> float:
     if value is None:
         return math.nan
-    return float(value)  # type: ignore[arg-type]
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise ValueError("order book snapshot values must be numeric") from exc
 
 
 def _finite_or_nan(value: float) -> float:
