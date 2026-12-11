@@ -1,10 +1,22 @@
 import json
+import math
 from datetime import date, datetime
 
 import pytest
 from pydantic import ValidationError
 
-from joseph_api import ExecutionReport, ExecutionReportKind, OrderCommand, execution, venue
+from joseph_api import (
+    ExecutionReport,
+    ExecutionReportKind,
+    LogicalOrder,
+    OrderBookMargin,
+    OrderBookPosition,
+    OrderBookSnapshot,
+    OrderCommand,
+    PhysicalOrder,
+    execution,
+    venue,
+)
 
 
 @pytest.fixture
@@ -196,3 +208,58 @@ def test_command_after_names_no_empty_order(order: OrderCommand) -> None:
     data["after"] = ("close", "")
     with pytest.raises(ValidationError):
         OrderCommand.model_validate(data)
+
+
+def test_logical_and_physical_order_round_trip(order: OrderCommand) -> None:
+    logical = LogicalOrder.model_validate(
+        order.model_dump() | {"decision_id": "decision-1", "leg": 2}
+    )
+    physical = PhysicalOrder.model_validate(
+        order.model_dump()
+        | {
+            "order_id": "physical-1",
+            "logical_order_id": logical.order_id,
+            "deadline": datetime(2026, 1, 3, 10),
+        }
+    )
+    for model in (logical, physical):
+        data = model.model_dump(mode="json")
+        assert type(model).model_validate(data) == model
+        with pytest.raises(ValidationError):
+            type(model).model_validate({**data, "unexpected": True})
+        with pytest.raises(ValidationError):
+            model.order_id = "changed"
+    assert physical.logical_order_id == logical.order_id
+    assert physical.deadline == datetime(2026, 1, 3, 10)
+    command = physical.as_command()
+    assert isinstance(command, OrderCommand)
+    assert command.order_id == "physical-1"
+    assert command.model_dump(exclude={"order_id"}) == order.model_dump(exclude={"order_id"})
+    assert not hasattr(command, "deadline")
+    assert not hasattr(command, "logical_order_id")
+
+
+def test_direct_physical_order_needs_no_logical_order(order: OrderCommand) -> None:
+    physical = PhysicalOrder.model_validate(order.model_dump())
+    assert physical.logical_order_id is None
+    assert physical.deadline is None
+    assert physical.as_command() == order
+
+
+def test_order_book_snapshot_round_trip_and_missing_values() -> None:
+    snapshot = OrderBookSnapshot(
+        positions=(OrderBookPosition(symbol="IF", current_long=2, estimated_long=5),),
+        margins=(OrderBookMargin(account_id="account-1", margin_current=288_000),),
+    )
+    data = snapshot.model_dump(mode="json")
+    restored = OrderBookSnapshot.model_validate(data)
+    assert restored == snapshot
+    assert math.isnan(restored.positions[0].current_short)
+    assert math.isnan(restored.positions[0].estimated_short)
+    assert math.isnan(restored.margins[0].margin_max)
+    with pytest.raises(ValidationError):
+        OrderBookSnapshot.model_validate({**data, "unexpected": True})
+    with pytest.raises(ValidationError):
+        OrderBookPosition(symbol="IF", current_long=float("inf"))
+    with pytest.raises(ValidationError):
+        OrderBookMargin(account_id="account-1", margin_max=float("inf"))
