@@ -33,7 +33,7 @@ compatibility: the order owner and gateway enforce the context-specific requirem
 spot quantities and explicitly terminal exact amount fills, as well as report lifecycle rules.
 Amount commands have no preset quantity. Non-fill reports cannot carry these fill fields.
 
-Public contracts: https://github.com/hanzhichao2000/joseph-docs-public
+Public contracts are maintained in the public documentation repository.
 
 ## Local hooks
 

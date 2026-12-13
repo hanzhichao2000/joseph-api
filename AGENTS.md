@@ -65,10 +65,10 @@ Regenerate the lock in the same change as a dependency edit; CI fails when the l
 
 - Use `codex/<topic>-<issue number>` for the branch. Keep planning and coordination in the owning internal
   issue. Public PRs require approval from a private-project lead.
-- In `joseph-docs-public` only, add new public-layer Markdown files to `public-layer.allow`
-  in the same PR and keep each file at or below 200 lines.
+- In the public documentation repository only, add new public-layer Markdown files to
+  `public-layer.allow` in the same PR and keep each file at or below 200 lines.
 - Scan public changes for vendor names, private paths and URLs, credentials, and proprietary
   strategy identifiers. Keep internal roadmap details and evidence out of public files and PR text.
 - Record verification commands, results, exact repository SHAs, and CI run links in the owning
   internal issue. Keep raw logs, research evidence, and generated reports out of this repository.
-  Follow the public [evidence and claims contract](https://github.com/hanzhichao2000/joseph-docs-public/blob/main/contracts/evidence-and-claims.md).
+  Follow the public evidence and claims contract in the public documentation repository.
