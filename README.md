@@ -20,6 +20,19 @@ extra and never in the core package.
 (volume-weighted average price) deviation in basis points, and review warning. These fields
 are optional for compatibility with existing venue reports; non-fill reports cannot carry them.
 
+Order commands accept `same_close`, `next_open`, or `next_close` timing and preserve the
+original decision `as_of`. Exactly one of positive `quantity`, positive `cash_budget`, or
+nonempty `funding_order_ids` is required; the latter two are buy-only. `after` expresses
+ordering, not funding. Logical and physical orders preserve the command form.
+
+A quantity command or fill may carry `exact_quantity` as a positive canonical decimal string
+(plain notation, no sign, exponent, leading integer zeros, trailing fractional zeros, or trailing
+decimal point). Its float projection must equal `quantity`; JSON retains the exact string.
+Fills may carry a boolean `terminal`. These fields are optional on the stateless DTOs for legacy
+compatibility: the order owner and gateway enforce the context-specific requirement for exact
+spot quantities and explicitly terminal exact amount fills, as well as report lifecycle rules.
+Amount commands have no preset quantity. Non-fill reports cannot carry these fill fields.
+
 Public contracts: https://github.com/hanzhichao2000/joseph-docs-public
 
 ## Local hooks

@@ -1,6 +1,7 @@
 """Immutable execution commands and gateway reports."""
 
 import math
+import re as _re
 from datetime import date, datetime
 from enum import StrEnum
 from typing import Literal
@@ -9,10 +10,20 @@ from pydantic import Field, field_validator, model_validator
 
 from joseph_api.market import _Dto
 
-OrderTiming = Literal["same_close", "next_open"]
+OrderTiming = Literal["same_close", "next_open", "next_close"]
 OrderSide = Literal["BUY", "SELL"]
 OrderOffset = Literal["OPEN", "CLOSE", "CLOSE_TODAY", "CLOSE_YESTERDAY"]
 OrderType = Literal["MARKET", "LIMIT"]
+
+
+def _validate_exact_quantity(exact: str | None, quantity: float | None) -> None:
+    if exact is None:
+        return
+    if not _re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.[0-9]*[1-9])?", exact):
+        raise ValueError("exact_quantity must be a canonical positive decimal")
+    projection = float(exact)
+    if not math.isfinite(projection) or projection <= 0 or projection != quantity:
+        raise ValueError("exact_quantity must match the positive quantity projection")
 
 
 class OrderCommand(_Dto):
@@ -21,11 +32,41 @@ class OrderCommand(_Dto):
     side: OrderSide
     offset: OrderOffset
     type: OrderType
-    quantity: float = Field(gt=0, allow_inf_nan=False)
+    quantity: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
+    cash_budget: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False, exclude_if=lambda value: value is None
+    )
+    funding_order_ids: tuple[str, ...] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    exact_quantity: str | None = Field(default=None, exclude_if=lambda value: value is None)
     price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     timing: OrderTiming
     as_of: datetime
     after: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_order_form(self) -> "OrderCommand":
+        _validate_exact_quantity(self.exact_quantity, self.quantity)
+        if (
+            sum(
+                value is not None
+                for value in (self.quantity, self.cash_budget, self.funding_order_ids)
+            )
+            != 1
+        ):
+            raise ValueError("exactly one order form is required")
+        if self.side != "BUY" and (
+            self.cash_budget is not None or self.funding_order_ids is not None
+        ):
+            raise ValueError("amount orders require BUY")
+        if self.funding_order_ids is not None and (
+            not self.funding_order_ids or any(not order_id for order_id in self.funding_order_ids)
+        ):
+            raise ValueError("funding_order_ids must name orders")
+        return self
 
     @field_validator("after")
     @classmethod
@@ -133,6 +174,8 @@ class ExecutionReport(_Dto):
     price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     quantity: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     trading_day: date | None = None
+    exact_quantity: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    terminal: bool | None = Field(default=None, strict=True, exclude_if=lambda value: value is None)
     fee: float | None = Field(
         default=None, ge=0, allow_inf_nan=False, exclude_if=lambda value: value is None
     )
@@ -142,6 +185,7 @@ class ExecutionReport(_Dto):
 
     @model_validator(mode="after")
     def validate_fill(self) -> "ExecutionReport":
+        _validate_exact_quantity(self.exact_quantity, self.quantity)
         if self.kind is ExecutionReportKind.FILL:
             if self.price is None or self.quantity is None or self.trading_day is None:
                 raise ValueError("fill requires price, quantity and trading_day")
@@ -149,7 +193,15 @@ class ExecutionReport(_Dto):
                 raise ValueError("fill price and quantity must be positive")
         elif any(
             value is not None
-            for value in (self.price, self.quantity, self.trading_day, self.fee, self.synthetic)
+            for value in (
+                self.price,
+                self.quantity,
+                self.trading_day,
+                self.fee,
+                self.synthetic,
+                self.exact_quantity,
+                self.terminal,
+            )
         ):
             raise ValueError("only fill reports can include fill fields")
         return self

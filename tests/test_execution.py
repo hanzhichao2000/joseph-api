@@ -19,6 +19,134 @@ from joseph_api import (
 )
 
 
+def test_budget_order_next_close_round_trip() -> None:
+    command = OrderCommand(
+        order_id="buy",
+        symbol="ABC",
+        side="BUY",
+        offset="OPEN",
+        type="MARKET",
+        cash_budget=10,
+        timing="next_close",
+        as_of=datetime(2026, 1, 2, 12),
+        after=("sell",),
+    )
+    assert OrderCommand.model_validate_json(command.model_dump_json()) == command
+    assert command.quantity is None
+    assert command.as_of == datetime(2026, 1, 2, 12)
+
+
+def test_exact_fill_round_trip_preserves_adjacent_values() -> None:
+    reports = []
+    for exact in ("1186913.965087281795", "1186913.965087281796"):
+        report = ExecutionReport(
+            report_id="r",
+            order_id="o",
+            kind=ExecutionReportKind.FILL,
+            gateway_id="g",
+            venue_clock=datetime(2026, 1, 3),
+            price=8.421,
+            quantity=float(exact),
+            exact_quantity=exact,
+            terminal=True,
+            trading_day=date(2026, 1, 3),
+        )
+        reports.append(ExecutionReport.model_validate_json(report.model_dump_json()))
+    assert reports[0].quantity == reports[1].quantity
+    assert reports[0].exact_quantity == "1186913.965087281795"
+    assert reports[1].exact_quantity == "1186913.965087281796"
+    assert reports[0].terminal is True
+
+
+@pytest.mark.parametrize("model", [OrderCommand, LogicalOrder, PhysicalOrder])
+def test_funding_form_round_trips_and_keeps_after(model: type[OrderCommand]) -> None:
+    data = {
+        "order_id": "buy",
+        "symbol": "ABC",
+        "side": "BUY",
+        "offset": "OPEN",
+        "type": "MARKET",
+        "funding_order_ids": ["sell"],
+        "after": ["prior"],
+        "timing": "next_close",
+        "as_of": "2026-01-02T12:00:00",
+    }
+    if model is LogicalOrder:
+        data.update(decision_id="decision", leg=1)
+    instance = model.model_validate(data)
+    assert model.model_validate_json(instance.model_dump_json()) == instance
+    assert instance.funding_order_ids == ("sell",)
+    assert instance.after == ("prior",)
+    if isinstance(instance, PhysicalOrder):
+        assert instance.as_command().funding_order_ids == ("sell",)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"quantity": None},
+        {"quantity": 1, "cash_budget": 10},
+        {"quantity": None, "cash_budget": 0},
+        {"quantity": None, "cash_budget": float("inf")},
+        {"quantity": None, "funding_order_ids": []},
+        {"quantity": None, "funding_order_ids": [""]},
+        {"quantity": None, "funding_order_ids": ["sell"], "side": "SELL"},
+        {"quantity": None, "cash_budget": 1, "side": "SELL"},
+        {"quantity": None, "cash_budget": 1, "funding_order_ids": ["sell"]},
+    ],
+)
+def test_invalid_order_forms_rejected(order: OrderCommand, changes: dict) -> None:
+    with pytest.raises(ValidationError):
+        OrderCommand.model_validate(order.model_dump() | changes)
+
+
+@pytest.mark.parametrize(
+    "exact", ["0", "-1", "+1", "01", "1.0", "1.", "1e0", "NaN", "Infinity", " 1", "0.0"]
+)
+def test_invalid_exact_quantities_rejected(
+    order: OrderCommand, fill: ExecutionReport, exact: str
+) -> None:
+    for model in (order, fill):
+        with pytest.raises(ValidationError):
+            type(model).model_validate(
+                model.model_dump() | {"quantity": 1, "exact_quantity": exact}
+            )
+
+
+def test_exact_quantity_projection_and_amount_exclusivity(
+    order: OrderCommand, fill: ExecutionReport
+) -> None:
+    for model in (order, fill):
+        with pytest.raises(ValidationError):
+            type(model).model_validate(model.model_dump() | {"quantity": 1, "exact_quantity": "2"})
+    with pytest.raises(ValidationError):
+        OrderCommand.model_validate(
+            order.model_dump() | {"quantity": None, "cash_budget": 10, "exact_quantity": "1"}
+        )
+    exact_order = OrderCommand.model_validate(
+        order.model_dump() | {"quantity": 0.000000000001, "exact_quantity": "0.000000000001"}
+    )
+    assert (
+        OrderCommand.model_validate_json(exact_order.model_dump_json()).exact_quantity
+        == "0.000000000001"
+    )
+
+
+@pytest.mark.parametrize("field,value", [("terminal", True), ("exact_quantity", "2")])
+def test_non_fill_rejects_exact_fill_fields(
+    fill: ExecutionReport, field: str, value: object
+) -> None:
+    data = fill.model_dump() | {
+        "kind": "placed",
+        "price": None,
+        "quantity": None,
+        "trading_day": None,
+        field: value,
+    }
+    with pytest.raises(ValidationError):
+        ExecutionReport.model_validate(data)
+
+
 @pytest.fixture
 def order() -> OrderCommand:
     return OrderCommand(
