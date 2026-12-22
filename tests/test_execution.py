@@ -19,7 +19,7 @@ from joseph_api import (
 )
 
 
-def test_budget_order_next_close_round_trip() -> None:
+def test_budget_order_round_trip() -> None:
     command = OrderCommand(
         order_id="buy",
         symbol="ABC",
@@ -27,13 +27,18 @@ def test_budget_order_next_close_round_trip() -> None:
         offset="OPEN",
         type="MARKET",
         cash_budget=10,
-        timing="next_close",
         as_of=datetime(2026, 1, 2, 12),
         after=("sell",),
     )
     assert OrderCommand.model_validate_json(command.model_dump_json()) == command
     assert command.quantity is None
     assert command.as_of == datetime(2026, 1, 2, 12)
+
+
+def test_command_has_no_fill_policy(order: OrderCommand) -> None:
+    assert "timing" not in OrderCommand.model_fields
+    with pytest.raises(ValidationError):
+        OrderCommand.model_validate(order.model_dump() | {"timing": "next_open"})
 
 
 def test_exact_fill_round_trip_preserves_adjacent_values() -> None:
@@ -68,7 +73,6 @@ def test_funding_form_round_trips_and_keeps_after(model: type[OrderCommand]) -> 
         "type": "MARKET",
         "funding_order_ids": ["sell"],
         "after": ["prior"],
-        "timing": "next_close",
         "as_of": "2026-01-02T12:00:00",
     }
     if model is LogicalOrder:
@@ -156,7 +160,6 @@ def order() -> OrderCommand:
         offset="OPEN",
         type="LIMIT",
         quantity=2,
-        timing="next_open",
         as_of=datetime(2026, 1, 2, 12),
     )
 

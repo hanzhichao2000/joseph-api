@@ -10,7 +10,6 @@ from pydantic import Field, field_validator, model_validator
 
 from joseph_api.market import _Dto
 
-OrderTiming = Literal["same_close", "next_open", "next_close"]
 OrderSide = Literal["BUY", "SELL"]
 OrderOffset = Literal["OPEN", "CLOSE", "CLOSE_TODAY", "CLOSE_YESTERDAY"]
 OrderType = Literal["MARKET", "LIMIT"]
@@ -43,7 +42,6 @@ class OrderCommand(_Dto):
     )
     exact_quantity: str | None = Field(default=None, exclude_if=lambda value: value is None)
     price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    timing: OrderTiming
     as_of: datetime
     after: tuple[str, ...] = ()
 
