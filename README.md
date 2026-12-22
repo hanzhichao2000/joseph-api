@@ -20,10 +20,10 @@ extra and never in the core package.
 (volume-weighted average price) deviation in basis points, and review warning. These fields
 are optional for compatibility with existing venue reports; non-fill reports cannot carry them.
 
-Order commands accept `same_close`, `next_open`, or `next_close` timing and preserve the
-original decision `as_of`. Exactly one of positive `quantity`, positive `cash_budget`, or
-nonempty `funding_order_ids` is required; the latter two are buy-only. `after` expresses
-ordering, not funding. Logical and physical orders preserve the command form.
+Order commands preserve the original decision `as_of` without carrying a fill policy; matching
+policy belongs to the configured gateway session. Exactly one of positive `quantity`, positive
+`cash_budget`, or nonempty `funding_order_ids` is required; the latter two are buy-only. `after`
+expresses ordering, not funding. Logical and physical orders preserve the command form.
 
 A quantity command or fill may carry `exact_quantity` as a positive canonical decimal string
 (plain notation, no sign, exponent, leading integer zeros, trailing fractional zeros, or trailing
