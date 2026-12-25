@@ -33,6 +33,7 @@ tests/test_env_import.py
 tests/test_env_registry.py
 tests/test_env_security.py
 tests/test_env_sources.py
+tests/test_exchange_symbol_specs.py
 tests/test_execution.py
 tests/test_import_guard.py
 tests/test_instruments.py
