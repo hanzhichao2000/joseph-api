@@ -82,6 +82,11 @@ _EXCHANGE_SPECS: dict[Exchange, dict[str, str | None]] = {
         "pattern": r"^[a-z]{1,2}\d{4}$",
         "description": "lowercase letters + 4 digits (e.g., sc2506)",
     },
+    Exchange.GFEX: {
+        "case": "lower",  # si2703, lc2703
+        "pattern": r"^[a-z]{1,2}\d{4}$",
+        "description": "lowercase letters + 4 digits (e.g., si2703)",
+    },
     Exchange.SSE: {
         "case": None,  # Numeric symbols, no case change
         "pattern": r"^\d{6}$",
