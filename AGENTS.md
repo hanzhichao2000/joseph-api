@@ -43,20 +43,23 @@ python3 -m venv "$check_dir/clean"
 
 ## Dependencies and releases
 
-Downstream repositories pin `joseph-api` to a full commit SHA, never to a branch or a version
-range: of a released tag, or, until the owner confirms the formal review (the dev phase), of a
-commit on this repository's `main` whose `main` CI is green. Read the current pins in each
-consumer's `pyproject.toml`; they move in that consumer's release pull request after the tag
-exists or, in the dev phase, in an ordinary pull request that records the SHA and the upstream
-pull request. In the dev phase no version bump, tag or Release is produced. The dependency policy
-is the `jeco-dependency-versioning` skill in `joseph-dev`.
+Downstream repositories declare `joseph-api` by release tag string
+`joseph-api @ git+<url>@vX.Y.Z`, the same string per consumer within a train's verified
+combination, with the resolved full commit SHA recorded in the consumer's `uv.lock`. Use
+`@main` only after confirming against this repository's remote that it has no tags. Before
+the owner confirms the formal review the weekly train runs and every release is a patch, and
+a patch carrying a breaking change is marked BREAKING in its release pull request and
+Release notes. A repository not yet released under this rule may keep its existing declaration
+until its next release or re-pin. The dependency policy is the `jeco-dependency-versioning`
+skill in `joseph-dev`.
 
 A release is one `release/vX.Y.Z` pull request from `main` that carries the version bump and
 any re-pin. After it merges and the `main` CI is green on the merge commit, place the annotated
 `vX.Y.Z` tag on that commit and create the GitHub Release with the changes since the previous
 tag, the resolved dependency SHAs and the CI run. Bump the patch level when nothing of the API
 changed, the minor level for backward-compatible API additions, and the major level for a
-breaking change or a large rewrite. Never push a version bump to `main` directly.
+breaking change or a large rewrite. Before the formal review every release bumps the patch level
+regardless of content. Never push a version bump to `main` directly.
 
 Declare third-party dependencies with `>=` lower bounds; exact versions live in `uv.lock`.
 Regenerate the lock in the same change as a dependency edit; CI fails when the lock is stale.
