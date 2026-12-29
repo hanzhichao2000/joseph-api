@@ -82,6 +82,8 @@ class DataFieldAlias:
 
     # Commission fields
     COMMISSION_OPEN_RATE = "commission_open_rate"
+    COMMISSION_INTRADAY_OPEN_RATE = "intraday_open_rate"
+    COMMISSION_INTRADAY_OPEN_FIXED_PER_LOT = "intraday_open_fixed_per_lot"
     COMMISSION_CLOSE_RATE = "commission_close_rate"
     COMMISSION_CLOSE_TODAY_RATE = "commission_close_today_rate"
 
