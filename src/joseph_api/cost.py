@@ -50,6 +50,8 @@ class CostConfig(BaseModel):
     """
 
     commission_open: float = Field(default=0.0, ge=0, description="Opening commission rate")
+    intraday_open_rate: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    intraday_open_fixed_per_lot: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     commission_close: float = Field(default=0.0, ge=0, description="Closing commission rate")
     commission_close_today: float = Field(
         default=0.0, ge=0, description="Same-day closing commission rate"

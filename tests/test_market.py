@@ -107,3 +107,21 @@ def test_numeric_helper_rejects_non_numeric():
 def test_tick_rejects_none_last():
     with pytest.raises(ValidationError):
         Tick(symbol="IF2412", exchange=Exchange.CFFEX, ts=datetime(2024, 1, 2, 9, 30), last=None)
+
+
+def test_intraday_fees_are_distinct_and_optional():
+    from joseph_api.cost import CostConfig
+    from joseph_api.field_alias import DataFieldAlias
+
+    fee = Fee(
+        symbol="IF2412", trade_date=date(2024, 1, 2), fee_open=1, fee_close=2, fee_close_today=3
+    )
+    for model in (fee, CostConfig()):
+        assert model.intraday_open_rate is None and model.intraday_open_fixed_per_lot is None
+        data = model.model_dump()
+        data[DataFieldAlias.COMMISSION_INTRADAY_OPEN_RATE] = 0.00004
+        data[DataFieldAlias.COMMISSION_INTRADAY_OPEN_FIXED_PER_LOT] = 0
+        new = type(model).model_validate(data)
+        assert new.intraday_open_rate == 0.00004 and new.intraday_open_fixed_per_lot == 0
+        with pytest.raises(ValidationError):
+            type(model).model_validate(data | {"intraday_open_rate": 1.1})

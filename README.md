@@ -42,3 +42,10 @@ uv sync --locked --extra dev && .venv/bin/pre-commit install && .venv/bin/pre-co
 ```
 
 `keywords/public-boundary.txt` holds publishable markers only; private-term scanning runs in the private hub on the PR head.
+
+### Intraday opening fees
+
+`Fee` and `CostConfig` carry optional `intraday_open_rate` (a fraction of notional)
+and `intraday_open_fixed_per_lot` (currency per lot), independently of the legacy
+`fee_unit`. Zero is explicit. Null means unspecified. These fields describe
+opening fees for intraday trades in either direction and do not select a settlement rule.
