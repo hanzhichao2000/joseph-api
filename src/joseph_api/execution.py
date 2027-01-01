@@ -20,8 +20,14 @@ from joseph_api.market import _Dto
 
 
 def _clock_input(value: object) -> object:
-    if isinstance(value, str) and _re.search(r"[.,][0-9]{7,}", value):
-        raise ValueError("use the exact clock tag for submicrosecond timestamps")
+    if isinstance(value, bytes):
+        value = value.decode("utf-8")
+    if isinstance(value, str):
+        if _re.search(r"[.,][0-9]{7,}", value):
+            raise ValueError("use the exact clock tag for submicrosecond timestamps")
+        if _re.fullmatch(r"[+-]?[0-9]*[.,eE][0-9eE+-]*", value.strip()):
+            raise ValueError("floating-point epoch clocks are unsupported")
+        return value
     if isinstance(value, dict):
         if set(value) != {"type", "epoch_ns"} or value["type"] != "epoch_ns_v1":
             raise ValueError("invalid exact clock tag")
@@ -29,12 +35,18 @@ def _clock_input(value: object) -> object:
         if not isinstance(number, str) or not _re.fullmatch(r"(?:0|-?[1-9][0-9]*)", number):
             raise ValueError("epoch_ns must be a canonical decimal integer string")
         return EpochNanosecond(int(number))
+    # Keep legacy date and integer inputs. Coercing arbitrary numeric or datetime
+    # subclasses can discard precision before the wire serializer sees the clock.
+    if type(value) not in (date, datetime, EpochNanosecond, int):
+        raise ValueError("unsupported execution clock type")
     return value
 
 
 def _clock_json(value: datetime, handler: SerializerFunctionWrapHandler) -> object:
-    if isinstance(value, EpochNanosecond):
+    if type(value) is EpochNanosecond:
         return {"type": "epoch_ns_v1", "epoch_ns": str(value.epoch_ns)}
+    if type(value) is not datetime:
+        raise ValueError("unsupported execution clock type")
     return handler(value)
 
 

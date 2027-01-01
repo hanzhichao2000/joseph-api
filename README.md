@@ -39,7 +39,10 @@ in the range `-2**63 + 1` through `2**63 - 1`. Use `parse` for UTC RFC3339 strin
 returns nine fractional digits. `OrderCommand.as_of`, `PhysicalOrder.deadline`, and
 `ExecutionReport.venue_clock` serialize this opt-in value as
 `{"type":"epoch_ns_v1","epoch_ns":"123456789"}` and accept the same tagged object.
-Other datetime inputs retain their existing JSON representation. A nanosecond difference that
+Built-in Python datetimes and ISO timestamps with up to six fractional digits retain
+their existing JSON representation. The same precision limit applies to UTF-8 bytes.
+Execution fields reject other datetime subclasses, booleans and floating-point epochs.
+A nanosecond difference that
 cannot fit Python's microsecond-resolution `timedelta` raises an error; use `epoch_ns` for exact
 integer arithmetic. Exact clocks are immutable and UTC-only.
 
