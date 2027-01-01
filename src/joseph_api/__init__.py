@@ -2,6 +2,7 @@
 
 from joseph_api.auth import AuthDeclaration, AuthSource, Credentials, resolve_auth
 from joseph_api.canonical_hash import canonical_json_bytes, canonical_sha256
+from joseph_api.clock import EpochNanosecond
 from joseph_api.cost import CostConfig, ProductCostConfig
 from joseph_api.enums import EXCHANGE_DEFAULT_CURRENCY, AssetType, Currency, Exchange
 from joseph_api.execution import (
@@ -43,6 +44,7 @@ __all__ = [
     "Credentials",
     "Currency",
     "DataFieldAlias",
+    "EpochNanosecond",
     "Exchange",
     "ExecutionReport",
     "ExecutionReportKind",

@@ -1,6 +1,7 @@
 import json
 import math
 from datetime import date, datetime
+from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
@@ -398,3 +399,66 @@ def test_order_book_snapshot_round_trip_and_missing_values() -> None:
         OrderBookPosition(symbol="IF", current_long={"not": "a number"})
     with pytest.raises(ValidationError):
         OrderBookMargin(account_id="account-1", margin_max=["not", "a", "number"])
+
+
+class _ForeignClock(datetime):
+    nanosecond = 789
+
+
+@pytest.mark.parametrize(
+    "clock",
+    [
+        "2026-01-02T12:00:00.123456789Z",
+        b"2026-01-02T12:00:00.123456789Z",
+        bytearray(b"2026-01-02T12:00:00.123456789Z"),
+        _ForeignClock(2026, 1, 2, 12, microsecond=123456),
+        1.123456789,
+        Decimal("1.123456789"),
+        True,
+        "1.123456e-5",
+        {"type": "epoch_ns_v1", "epoch_ns": False},
+        {"type": "epoch_ns_v1", "epoch_ns": 1.5},
+        {"type": "epoch_ns_v1", "epoch_ns": "01"},
+        {"type": "epoch_ns_v1", "epoch_ns": "-9223372036854775808"},
+    ],
+)
+def test_execution_clocks_refuse_lossy_input(order, fill, clock):
+    with pytest.raises(ValidationError):
+        OrderCommand.model_validate(order.model_dump() | {"as_of": clock})
+    with pytest.raises(ValidationError):
+        PhysicalOrder.model_validate(order.model_dump() | {"deadline": clock})
+    with pytest.raises(ValidationError):
+        ExecutionReport.model_validate(fill.model_dump() | {"venue_clock": clock})
+
+
+def test_unvalidated_clock_copy_cannot_serialize_at_lower_precision(order):
+    copied = order.model_copy(update={"as_of": _ForeignClock(2026, 1, 2, 12)})
+    with pytest.raises(ValueError, match="unsupported execution clock type"):
+        copied.model_dump_json()
+
+
+def test_execution_clock_wire_precision(order, fill):
+    from joseph_api.clock import EpochNanosecond
+
+    text = "2026-01-02T12:00:00.123456Z"
+    for clock in (text, text.encode(), datetime.fromisoformat(text)):
+        command = OrderCommand.model_validate(order.model_dump() | {"as_of": clock})
+        assert json.loads(command.model_dump_json())["as_of"] == text
+    first = EpochNanosecond.parse("2026-01-02T12:00:00.123456789Z")
+    second = EpochNanosecond(first.epoch_ns + 1)
+    physical = PhysicalOrder.model_validate(
+        order.model_dump() | {"as_of": first, "deadline": second}
+    )
+    report = ExecutionReport.model_validate(fill.model_dump() | {"venue_clock": second})
+    for obj, field, expected in (
+        (physical, "as_of", first),
+        (physical, "deadline", second),
+        (report, "venue_clock", second),
+    ):
+        wire = obj.model_dump_json()
+        assert json.loads(wire)[field] == {
+            "type": "epoch_ns_v1",
+            "epoch_ns": str(expected.epoch_ns),
+        }
+        assert getattr(type(obj).model_validate_json(wire), field).epoch_ns == expected.epoch_ns
+    assert physical.as_command().as_of == first
