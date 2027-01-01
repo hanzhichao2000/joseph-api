@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from decimal import Decimal
 from enum import StrEnum
+from math import isfinite
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
@@ -12,6 +13,8 @@ from joseph_api.crypto_evidence import (
     _CryptoRecord,
     _known_at,
     _PositiveDecimal,
+    _record_fields,
+    _RevalidatedCryptoRecord,
     _Text,
 )
 from joseph_api.execution import OrderType, _validate_exact_quantity
@@ -107,7 +110,7 @@ class ExactQuantityProjection(_CryptoRecord):
         return self
 
 
-class CryptoQuantityCheck(_CryptoRecord):
+class CryptoQuantityCheck(_RevalidatedCryptoRecord):
     """Result for the supplied evidence only, with filter-level diagnostics."""
 
     source_quantity: CryptoQuantity
@@ -144,7 +147,8 @@ class CryptoQuantityCheck(_CryptoRecord):
 
     @property
     def status(self) -> QuantityRuleStatus:
-        if self.failed_filters:
+        projected = float(self.source_quantity.text)
+        if not isfinite(projected) or projected <= 0 or self.failed_filters:
             return QuantityRuleStatus.INVALID
         if self.missing_filters or self.ambiguous_filters:
             return QuantityRuleStatus.UNVERIFIED
@@ -152,8 +156,9 @@ class CryptoQuantityCheck(_CryptoRecord):
 
     def project(self) -> ExactQuantityProjection:
         """Project a verified quantity using the execution DTO's canonical format."""
-        if self.status != QuantityRuleStatus.VALID:
-            raise ValueError(f"quantity projection requires valid rule evidence: {self.status}")
+        status = self.status
+        if status != QuantityRuleStatus.VALID:
+            raise ValueError(f"quantity projection requires valid rule evidence: {status}")
         text = format(Decimal(self.source_quantity.text), "f")
         canonical = text.rstrip("0").rstrip(".") if "." in text else text
         return ExactQuantityProjection(exact_quantity=canonical, quantity=float(canonical))
@@ -166,8 +171,11 @@ def check_crypto_quantity(
     scope: CryptoQuantityScope,
 ) -> CryptoQuantityCheck:
     """Evaluate every required filter without rounding or using other versions' rules."""
+    quantity = CryptoQuantity.model_validate(_record_fields(quantity))
+    scope = CryptoQuantityScope.model_validate(_record_fields(scope))
     by_filter: dict[str, list[CryptoQuantityRule]] = {name: [] for name in scope.required_filters}
     for rule in rules:
+        rule = CryptoQuantityRule.model_validate(_record_fields(rule))
         if _applies(rule, quantity, scope):
             by_filter[rule.filter_id].append(rule)
 

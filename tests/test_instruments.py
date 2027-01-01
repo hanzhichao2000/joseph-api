@@ -84,6 +84,7 @@ def test_crypto_qualified_lookup_precedes_bare_fallback(base, first_product):
             fallback.assert_not_called()
             assert registry.get_crypto(expected.symbol) is expected
             fallback.assert_called_once_with(expected.symbol)
+        assert registry.get_or_none(expected.symbol) is expected
         with pytest.raises(ValueError, match="qualified"):
             registry.get(raw)
         if expected is first:
@@ -179,3 +180,50 @@ def test_crypto_construction_and_atomic_registration_reject_conflicts():
     assert registry.get_crypto(first.symbol).currency == Currency.USDT
     registry.register_many([second, first])
     assert registry.get_crypto(second.symbol) is second
+
+
+@pytest.mark.parametrize("exchange", [Exchange.UNKNOWN, Exchange.NYSE])
+def test_explicit_crypto_requires_a_profile_before_defaults_and_registration(exchange):
+    legacy = Stock.create("BTCUSDT", exchange, asset_type=AssetType.STOCK)
+    values = {
+        "symbol": legacy.symbol,
+        "exchange_symbol": legacy.exchange_symbol,
+        "exchange": exchange,
+        "asset_type": AssetType.CRYPTO,
+        "product": "SPOT",
+    }
+    with pytest.raises(ValidationError, match="explicit crypto profile"):
+        Instrument.model_validate(values)
+    invalid = Instrument.model_construct(**values)
+    other = Stock.create("SPY", Exchange.NYSE, asset_type=AssetType.STOCK)
+    registry = InstrumentRegistry()
+    with pytest.raises(ValueError, match="explicit crypto profile"):
+        registry.register(invalid)
+    with pytest.raises(KeyError):
+        registry.get("BTCUSDT")
+    registry.register(legacy)
+    with pytest.raises(ValueError, match="explicit crypto profile"):
+        registry.register(invalid)
+    with pytest.raises(ValueError, match="explicit crypto profile"):
+        registry.register_many([other, invalid])
+    assert registry.list_all() == [legacy]
+    assert registry.get("BTCUSDT") is legacy
+    assert registry.get(legacy.symbol) is legacy
+    assert registry.get_or_none(other.symbol) is None
+    registry.register_many([other])
+    assert registry.get("SPY") is other
+
+
+def test_lookup_rejects_legacy_instance_mutated_to_crypto():
+    legacy = Stock.create("BTCUSDT", Exchange.NYSE, asset_type=AssetType.STOCK)
+    registry = InstrumentRegistry()
+    registry.register(legacy)
+    assert registry.get("BTCUSDT") is legacy
+    assert registry.get(legacy.symbol) is legacy
+    assert registry.get_or_none(legacy.symbol) is legacy
+    legacy.asset_type = AssetType.CRYPTO
+    with pytest.raises(ValueError, match="product-qualified"):
+        registry.get("BTCUSDT")
+    with pytest.raises(ValueError, match="explicit crypto profile"):
+        registry.get(legacy.symbol)
+    assert registry.get_or_none(legacy.symbol) is None

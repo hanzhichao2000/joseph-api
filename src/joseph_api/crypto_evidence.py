@@ -1,5 +1,6 @@
 """Exact source evidence and UTC clocks for crypto market records."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal, Self
@@ -9,6 +10,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ModelWrapValidatorHandler,
     StrictInt,
     StrictStr,
     model_validator,
@@ -52,6 +54,26 @@ _NonnegativeDecimal = Annotated[_DecimalText, AfterValidator(_nonnegative)]
 
 class _CryptoRecord(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+
+def _record_fields(value: object) -> object:
+    """Expose raw fields for validation of an existing record and each nested record."""
+    if isinstance(value, BaseModel):
+        value = dict(value)
+    if isinstance(value, Mapping):
+        return {key: _record_fields(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return tuple(_record_fields(item) for item in value)
+    return value
+
+
+class _RevalidatedCryptoRecord(_CryptoRecord):
+    """Validate nested record fields even when inputs are existing model instances."""
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _revalidate_fields(cls, value: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        return handler(_record_fields(value))
 
 
 class EpochTimestamp(_CryptoRecord):

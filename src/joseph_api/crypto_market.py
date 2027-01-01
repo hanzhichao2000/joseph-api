@@ -20,6 +20,7 @@ from joseph_api.crypto_evidence import (
     _known_at,
     _NonnegativeDecimal,
     _PositiveDecimal,
+    _RevalidatedCryptoRecord,
     _Text,
     _UnsignedInt,
 )
@@ -110,7 +111,13 @@ class _VisibleTradeFields:
         )
 
 
-class TradeDelivery(_CryptoRecord):
+def _validate_trade_cutoff(cutoff: EpochTimestamp) -> EpochTimestamp:
+    if not isinstance(cutoff, EpochTimestamp):
+        raise TypeError("cutoff must be an EpochTimestamp")
+    return EpochTimestamp.model_validate(dict(cutoff))
+
+
+class TradeDelivery(_RevalidatedCryptoRecord):
     """Original execution evidence from one row or message."""
 
     trade: RawCryptoTrade
@@ -135,10 +142,12 @@ class TradeDelivery(_CryptoRecord):
 
     def visible_trade_at(self, cutoff: EpochTimestamp) -> RawCryptoTrade | None:
         """Expose one delivery's trade when all required fields are independently visible."""
-        fields = self._visible_fields_at(cutoff)
+        cutoff = _validate_trade_cutoff(cutoff)
+        delivery = type(self).model_validate(self)
+        fields = delivery._visible_fields_at(cutoff)
         if fields is None or not fields.complete:
             return None
-        return fields.as_trade(self.trade)
+        return fields.as_trade(delivery.trade)
 
     def _visible_fields_at(self, cutoff: EpochTimestamp) -> _VisibleTradeFields | None:
         if not self.clocks.is_visible_at(cutoff) or not self.source.is_visible_at(cutoff):
@@ -164,7 +173,7 @@ class TradeDelivery(_CryptoRecord):
         return fields
 
 
-class CryptoTradeExecution(_CryptoRecord):
+class CryptoTradeExecution(_RevalidatedCryptoRecord):
     """One execution derived from compatible delivery evidence at a declared replay cut."""
 
     trade: RawCryptoTrade
@@ -203,7 +212,7 @@ class CryptoTradeConflict(_CryptoRecord):
     fields: tuple[TradeConflictReason, ...]
 
 
-class CryptoTradeProjection(_CryptoRecord):
+class CryptoTradeProjection(_RevalidatedCryptoRecord):
     """A replay with the ordered input evidence and the cutoff and pin used to evaluate it."""
 
     cutoff: EpochTimestamp
@@ -309,15 +318,13 @@ def project_crypto_trades(
     pin: SourceRevisionPin | None = None,
 ) -> CryptoTradeProjection:
     """Replay visible evidence in delivery order and count complete executions."""
-    if not isinstance(cutoff, EpochTimestamp):
-        raise TypeError("cutoff must be an EpochTimestamp")
-    cutoff = EpochTimestamp.model_validate(dict(cutoff))
+    cutoff = _validate_trade_cutoff(cutoff)
     if pin is not None:
         if not isinstance(pin, SourceRevisionPin):
             raise TypeError("pin must be a SourceRevisionPin or None")
         pin = SourceRevisionPin.model_validate(dict(pin))
 
-    ordered_deliveries = tuple(deliveries)
+    ordered_deliveries = tuple(TradeDelivery.model_validate(delivery) for delivery in deliveries)
     groups, conflicts = _replay_trades(ordered_deliveries, cutoff=cutoff, pin=pin)
     # These results come directly from the replay used by the public validators.
     # Construct them without replaying the same evidence again.

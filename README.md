@@ -68,6 +68,9 @@ opening fees for intraday trades in either direction and do not select a settlem
 Use `CryptoInstrument` with explicit base and quote assets. Pass `settlement_asset=Currency.USDT`
 for a linear perpetual and omit settlement for spot. The raw venue code is `exchange_symbol`.
 The registry requires the qualified route even when just one product is registered.
+General instrument construction and both registry entry points require a crypto profile
+when the asset type is explicitly `CRYPTO`.
+Lookups also check this requirement when a registered legacy instrument's asset type changes.
 The generic symbol split preserves the full suffix, such as `LINEAR_PERP:BTCUSDT:USDT`.
 For venue routing, use the `exchange_symbol` of the profile returned by
 `InstrumentRegistry.get_crypto`. The legacy `InternalSymbolMixin` rejects crypto routes.
@@ -99,11 +102,14 @@ assert CryptoInstrument.model_validate_json(spot.model_dump_json()) == spot
 Build a `CryptoQuantityScope` with the qualified symbol, order type, source, rule version,
 required filter IDs, effective event time and decision cutoff. Pass it to `check_crypto_quantity`
 with a `CryptoQuantity` carrying the source decimal text and unit and the supplied rule records.
-Each required filter needs one applicable step. Missing or ambiguous evidence is unverified, and
-any failed step makes the result invalid. A valid result's `project()` returns the finite
-`quantity` and canonical `exact_quantity` used by execution. For example, the source text
-`0.00003000` survives in the check while the projected exact field is `0.00003`. Check price
-precision, notional and eligibility in the caller.
+The function validates the quantity, scope and each rule, including nested clocks and values
+set through unchecked copies. Constructing or reading a `CryptoQuantityCheck` validates the
+same nested records before interpreting its filter outcomes. Each required filter needs one
+applicable step. Missing or ambiguous evidence is unverified. A failed step or a float projection that becomes infinite
+or underflows to zero makes the result invalid. A valid result's `project()` returns the
+positive finite `quantity` and canonical `exact_quantity` used by execution. For example, the
+source text `0.00003000` survives in the check while the projected exact field is `0.00003`.
+Check price precision, notional and eligibility in the caller.
 
 ### Market evidence and visibility
 
@@ -128,9 +134,13 @@ quote and aggressor evidence each need their own first-known clock to enter an a
 The trade time, price and base quantity each require their own first-known clock.
 Every required field, the delivery and any pinned source revision must be known at or before
 the cutoff. Deliveries with incomplete timing evidence can be stored and inspected as history.
+`TradeDelivery` construction validates nested trade, source and clock records. Its
+`visible_trade_at(cutoff)` also validates the cutoff and revalidates the delivery before use.
 
 `project_crypto_trades` validates its `EpochTimestamp` cutoff and optional `SourceRevisionPin`
-before reading deliveries, even if the iterable is empty. The pin selects a source revision.
+before reading deliveries, even if the iterable is empty. It validates every delivery and its
+nested trade, clocks and source evidence before applying visibility or revision filters.
+The pin selects a source revision.
 Omit it to select unversioned deliveries. Replay compares each independently visible field
 in the supplied delivery order. A delivery that contradicts accepted visible evidence enters
 the conflict list. Its remaining fields cannot supplement that execution. A qualified route and
@@ -141,9 +151,10 @@ A `CryptoTradeProjection` carries its cutoff, pin and ordered input deliveries, 
 observations held back at the cutoff, so it can be replayed. The `trade` on each
 `CryptoTradeExecution` contains the eligible fields for consumption. Each execution also carries
 the cutoff, pin and its compatible delivery evidence and can be validated independently.
-Constructors and JSON readers replay the supplied evidence to verify exact field values,
-compatible clock precision, execution order and conflict attribution. Previously serialized
-projections require reconstruction from the original deliveries and replay settings.
+Constructors and Python or JSON validation check the nested records and replay context before
+replaying the supplied evidence to verify exact field values, compatible clock precision,
+execution order and conflict attribution. Previously serialized projections require reconstruction
+from the original deliveries and replay settings.
 
 Replay validation checks consistency with the supplied inputs. The caller establishes the provenance
 and ordering of the deliveries, the accuracy of the first-known clocks, and the expected cutoff

@@ -254,9 +254,9 @@ class Instrument(BaseModel):
         3. Normalizes product case to match exchange_symbol
         4. Sets default currency based on exchange if not specified
         """
-        if self.exchange == Exchange.BINANCE:
+        if self.exchange == Exchange.BINANCE or self.asset_type == AssetType.CRYPTO:
             if not isinstance(self, CryptoInstrument):
-                raise ValueError("Binance instruments require an explicit crypto profile")
+                raise ValueError("crypto instruments require an explicit crypto profile")
             # CryptoInstrument validates its full metadata without legacy defaults.
             return self
 
@@ -597,10 +597,11 @@ class InstrumentRegistry:
                 raise ValueError(f"conflicting crypto instrument: {instrument.symbol}")
         elif (
             isinstance(prior, CryptoInstrument)
+            or instrument.asset_type == AssetType.CRYPTO
             or instrument.exchange == Exchange.BINANCE
             or instrument.symbol.startswith(f"{Exchange.BINANCE}.")
         ):
-            raise ValueError("Binance instruments require an explicit crypto profile")
+            raise ValueError("crypto instruments require an explicit crypto profile")
 
     def register_many(self, instruments: Iterable[Instrument]) -> None:
         """Atomically register a validated batch without exposing partial state."""
@@ -639,14 +640,22 @@ class InstrumentRegistry:
         """
         # If symbol already in internal format, direct lookup
         if "." in symbol:
-            return self._registry[symbol]
+            instrument = self._registry[symbol]
+            if instrument.asset_type == AssetType.CRYPTO and not isinstance(
+                instrument, CryptoInstrument
+            ):
+                raise ValueError("crypto instruments require an explicit crypto profile")
+            return instrument
 
         # Try to find by exchange_symbol (exact match only)
         exchange_symbol_matches = []
 
         for instrument in self._registry.values():
             if instrument.exchange_symbol == symbol:
-                if isinstance(instrument, CryptoInstrument):
+                if (
+                    isinstance(instrument, CryptoInstrument)
+                    or instrument.asset_type == AssetType.CRYPTO
+                ):
                     raise ValueError("crypto routing requires a product-qualified symbol")
                 exchange_symbol_matches.append(instrument)
 

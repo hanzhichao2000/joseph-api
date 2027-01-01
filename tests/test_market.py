@@ -25,6 +25,7 @@ from joseph_api import (
     PublishedFundingRate,
     RawCryptoTrade,
     RestLocator,
+    RevisionFile,
     RevisionRecord,
     Settlement,
     SourceEvidence,
@@ -711,6 +712,49 @@ def test_crypto_trade_validates_replay_context_even_without_deliveries():
         project_crypto_trades([], cutoff=cutoff, pin=pin.model_copy(update={"revision": ""}))
 
 
+def test_crypto_trade_revalidates_raw_evidence_before_filtering():
+    delivery = _delivery(101, 0)
+    invalid_time = _at_ms(1).model_copy(update={"unit": "s"})
+    publication = RevisionRecord(
+        capability_id="fixture",
+        schema_version="1",
+        source="synthetic",
+        revision_id="published",
+        content_digest="digest",
+        files=(RevisionFile(path="trades.json", digest="digest", size=1),),
+    )
+    bad_file = publication.files[0].model_copy(update={"path": "../trades.json"})
+    for changes, field in (
+        ({"trade": delivery.trade.model_copy(update={"price": "-99"})}, "price"),
+        ({"price_first_known": invalid_time}, "price_first_known"),
+        (
+            {"clocks": delivery.clocks.model_copy(update={"receipt": invalid_time})},
+            "clocks.receipt",
+        ),
+        (
+            {
+                "source": delivery.source.model_copy(
+                    update={"locator": delivery.source.locator.model_copy(update={"position": -1})}
+                )
+            },
+            "position",
+        ),
+        (
+            {
+                "source": delivery.source.model_copy(
+                    update={"publication": publication.model_copy(update={"files": (bad_file,)})}
+                )
+            },
+            "publication.files",
+        ),
+    ):
+        rejected = delivery.model_copy(update=changes)
+        pin = SourceRevisionPin(source="other", dataset="trades", revision="v1")
+        for selection in (None, pin):
+            with pytest.raises(ValidationError, match=field):
+                project_crypto_trades([rejected], cutoff=_at_ms(2000), pin=selection)
+
+
 def test_crypto_trade_replay_context_round_trips_with_or_without_executions(crypto_replay_context):
     deliveries, cutoff, pin, count = crypto_replay_context
     view = project_crypto_trades(iter(deliveries), cutoff=cutoff, pin=pin)
@@ -720,6 +764,80 @@ def test_crypto_trade_replay_context_round_trips_with_or_without_executions(cryp
     assert len(view.executions) == count
     assert not view.conflicts
     assert CryptoTradeProjection.model_validate_json(view.model_dump_json()) == view
+
+
+def _assert_trade_record_rejects_copy(record, field):
+    model = type(record)
+    with pytest.raises(ValidationError, match=field):
+        model(**dict(record))
+    with pytest.raises(ValidationError, match=field):
+        model.model_validate(dict(record))
+    with pytest.raises(ValidationError, match=field):
+        model.model_validate(record)
+    with pytest.raises(ValidationError, match=field):
+        model.model_validate_json(record.model_dump_json(warnings=False))
+
+
+def test_crypto_trade_constructors_and_visibility_revalidate_nested_evidence():
+    cutoff = _at_ms(2000)
+    delivery = _delivery(101, 0)
+    view = project_crypto_trades([delivery], cutoff=cutoff)
+    (execution,) = view.executions
+    for record in (delivery, execution, view):
+        model = type(record)
+        assert model(**dict(record)) == record
+        assert model.model_validate(record) == record
+        assert model.model_validate_json(record.model_dump_json()) == record
+    assert delivery.visible_trade_at(cutoff) == execution.trade
+
+    bad_trade = delivery.trade.model_copy(update={"price": "-99"})
+    bad_clock = delivery.price_first_known.model_copy(update={"value": 1, "unit": "s"})
+    for invalid, field in (
+        (delivery.model_copy(update={"trade": bad_trade}), "trade.price"),
+        (delivery.model_copy(update={"price_first_known": bad_clock}), "price_first_known.unit"),
+    ):
+        _assert_trade_record_rejects_copy(invalid, field)
+        with pytest.raises(ValidationError, match=field):
+            invalid.visible_trade_at(cutoff)
+        invalid_execution = execution.model_copy(
+            update={"trade": invalid.trade, "deliveries": (invalid,)}
+        )
+        _assert_trade_record_rejects_copy(invalid_execution, field)
+        _assert_trade_record_rejects_copy(
+            view.model_copy(update={"deliveries": (invalid,), "executions": (invalid_execution,)}),
+            field,
+        )
+
+
+def test_crypto_trade_constructors_and_visibility_revalidate_copied_replay_context():
+    delivery = _delivery(101, 0)
+    cutoff = _at_ms(2000)
+    invalid_cutoff = cutoff.model_copy(update={"unit": "s"})
+    with pytest.raises(ValidationError, match="unit"):
+        delivery.visible_trade_at(invalid_cutoff)
+    with pytest.raises(TypeError, match="cutoff"):
+        delivery.visible_trade_at("invalid")
+    empty = project_crypto_trades([], cutoff=cutoff)
+    (execution,) = project_crypto_trades([delivery], cutoff=cutoff).executions
+    pin = SourceRevisionPin(source="synthetic", dataset="trades", revision="v1")
+    for record in (empty, execution):
+        _assert_trade_record_rejects_copy(
+            record.model_copy(update={"cutoff": invalid_cutoff}), "unit"
+        )
+        _assert_trade_record_rejects_copy(
+            record.model_copy(update={"pin": pin.model_copy(update={"revision": ""})}), "revision"
+        )
+
+
+def test_crypto_trade_delivery_subclass_can_validate_its_declared_fields():
+    class LabeledDelivery(TradeDelivery):
+        label: str
+
+    original = _delivery(101, 0)
+    labeled = LabeledDelivery(**dict(original), label="local")
+    assert type(LabeledDelivery.model_validate(labeled)) is LabeledDelivery
+    assert LabeledDelivery.model_validate_json(labeled.model_dump_json()) == labeled
+    assert labeled.visible_trade_at(_at_ms(2000)) == original.trade
 
 
 def test_crypto_trade_wire_validates_revision_cutoff_and_execution_context():

@@ -2,12 +2,14 @@ import json
 import math
 from datetime import date, datetime
 from decimal import Decimal
+from sys import float_info
 
 import pytest
 from pydantic import ValidationError
 
 from joseph_api import (
     CryptoQuantity,
+    CryptoQuantityCheck,
     CryptoQuantityRule,
     CryptoQuantityScope,
     EpochTimestamp,
@@ -627,12 +629,99 @@ def test_crypto_quantity_does_not_depend_on_decimal_context(quantity_scope, quan
     assert check_crypto_quantity(quantity, (quantity_rule,), scope=quantity_scope).status == (
         QuantityRuleStatus.VALID
     )
-    tiny = "0." + "0" * 350 + "1"
+
+
+@pytest.mark.parametrize("text", ["1" + "0" * 309, "0." + "0" * 400 + "1"])
+def test_crypto_quantity_rejects_float_overflow_and_underflow_to_zero(
+    quantity_scope, quantity_rule, text
+):
     result = check_crypto_quantity(
-        CryptoQuantity(text=tiny, unit="BTC"),
-        (quantity_rule.model_copy(update={"step": tiny}),),
+        CryptoQuantity(text=text, unit="BTC"),
+        (quantity_rule.model_copy(update={"step": text}),),
+        scope=quantity_scope,
+    )
+    assert not result.failed_filters
+    assert result.source_quantity.text == text
+    assert result.status == QuantityRuleStatus.INVALID
+    assert type(result).model_validate_json(result.model_dump_json()) == result
+    with pytest.raises(
+        ValueError, match="quantity projection requires valid rule evidence: INVALID"
+    ):
+        result.project()
+
+
+@pytest.mark.parametrize("value", [math.ulp(0.0), float_info.max])
+def test_crypto_quantity_projects_finite_float_boundaries(quantity_scope, quantity_rule, value):
+    text = format(Decimal.from_float(value), "f")
+    result = check_crypto_quantity(
+        CryptoQuantity(text=text, unit="BTC"),
+        (quantity_rule.model_copy(update={"step": text}),),
         scope=quantity_scope,
     )
     assert result.status == QuantityRuleStatus.VALID
-    with pytest.raises(ValidationError):
-        result.project()
+    assert result.project().quantity == value
+    assert result.project().exact_quantity == text
+
+
+def test_crypto_quantity_revalidates_copies_before_selecting_rules(quantity_scope, quantity_rule):
+    quantity = CryptoQuantity(text="0.00003000", unit="BTC")
+    invalid_clock = quantity_scope.cutoff.model_copy(update={"unit": "s"})
+    for current, rules, scope, field in (
+        (quantity.model_copy(update={"text": "-0.00003"}), (), quantity_scope, "text"),
+        (
+            quantity,
+            (),
+            quantity_scope.model_copy(update={"required_filters": ()}),
+            "required_filters",
+        ),
+        (quantity, (), quantity_scope.model_copy(update={"cutoff": invalid_clock}), "cutoff"),
+        (
+            quantity,
+            (quantity_rule.model_copy(update={"step": "-0.00001", "version": "v2"}),),
+            quantity_scope,
+            "step",
+        ),
+        (
+            quantity,
+            (quantity_rule.model_copy(update={"first_known": invalid_clock}),),
+            quantity_scope,
+            "first_known",
+        ),
+    ):
+        with pytest.raises(ValidationError, match=field):
+            check_crypto_quantity(current, iter(rules), scope=scope)
+
+
+def test_crypto_quantity_check_validates_nested_inputs_in_each_constructor(
+    quantity_scope, quantity_rule
+):
+    quantity = CryptoQuantity(text="0.00003000", unit="BTC")
+    checked = check_crypto_quantity(quantity, [quantity_rule], scope=quantity_scope)
+    known = CryptoQuantityCheck(**dict(checked))
+    assert known == CryptoQuantityCheck.model_validate(known) == checked
+    assert CryptoQuantityCheck.model_validate_json(known.model_dump_json()) == known
+    assert known.project().quantity == 0.00003
+
+    bad_clock = quantity_scope.cutoff.model_copy(update={"unit": "s"})
+    for changes, field in (
+        ({"source_quantity": quantity.model_copy(update={"text": "-1"})}, "source_quantity.text"),
+        ({"matched_rules": (quantity_rule.model_copy(update={"step": "-0.00001"}),)}, "step"),
+        ({"matched_rules": (quantity_rule.model_copy(update={"first_known": bad_clock}),)}, "unit"),
+        (
+            {
+                "scope": quantity_scope.model_copy(update={"required_filters": ()}),
+                "matched_rules": (),
+            },
+            "required_filters",
+        ),
+        ({"scope": quantity_scope.model_copy(update={"cutoff": bad_clock})}, "unit"),
+    ):
+        invalid = checked.model_copy(update=changes)
+        with pytest.raises(ValidationError, match=field):
+            CryptoQuantityCheck(**dict(invalid))
+        with pytest.raises(ValidationError, match=field):
+            CryptoQuantityCheck.model_validate(dict(invalid))
+        with pytest.raises(ValidationError, match=field):
+            CryptoQuantityCheck.model_validate(invalid)
+        with pytest.raises(ValidationError, match=field):
+            CryptoQuantityCheck.model_validate_json(invalid.model_dump_json(warnings=False))
