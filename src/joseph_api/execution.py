@@ -4,11 +4,43 @@ import math
 import re as _re
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import (
+    BeforeValidator,
+    Field,
+    SerializerFunctionWrapHandler,
+    WrapSerializer,
+    field_validator,
+    model_validator,
+)
 
+from joseph_api.clock import EpochNanosecond
 from joseph_api.market import _Dto
+
+
+def _clock_input(value: object) -> object:
+    if isinstance(value, str) and _re.search(r"[.,][0-9]{7,}", value):
+        raise ValueError("use the exact clock tag for submicrosecond timestamps")
+    if isinstance(value, dict):
+        if set(value) != {"type", "epoch_ns"} or value["type"] != "epoch_ns_v1":
+            raise ValueError("invalid exact clock tag")
+        number = value["epoch_ns"]
+        if not isinstance(number, str) or not _re.fullmatch(r"(?:0|-?[1-9][0-9]*)", number):
+            raise ValueError("epoch_ns must be a canonical decimal integer string")
+        return EpochNanosecond(int(number))
+    return value
+
+
+def _clock_json(value: datetime, handler: SerializerFunctionWrapHandler) -> object:
+    if isinstance(value, EpochNanosecond):
+        return {"type": "epoch_ns_v1", "epoch_ns": str(value.epoch_ns)}
+    return handler(value)
+
+
+ExecutionClock = Annotated[
+    datetime, BeforeValidator(_clock_input), WrapSerializer(_clock_json, when_used="json")
+]
 
 OrderSide = Literal["BUY", "SELL"]
 OrderOffset = Literal["OPEN", "CLOSE", "CLOSE_TODAY", "CLOSE_YESTERDAY"]
@@ -42,7 +74,7 @@ class OrderCommand(_Dto):
     )
     exact_quantity: str | None = Field(default=None, exclude_if=lambda value: value is None)
     price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    as_of: datetime
+    as_of: ExecutionClock
     after: tuple[str, ...] = ()
 
     @model_validator(mode="after")
@@ -81,7 +113,7 @@ class LogicalOrder(OrderCommand):
 
 class PhysicalOrder(OrderCommand):
     logical_order_id: str | None = Field(default=None, min_length=1)
-    deadline: datetime | None = None
+    deadline: ExecutionClock | None = None
 
     def as_command(self) -> OrderCommand:
         return OrderCommand.model_validate(
@@ -167,7 +199,7 @@ class ExecutionReport(_Dto):
     order_id: str = Field(min_length=1)
     kind: ExecutionReportKind
     gateway_id: str = Field(min_length=1)
-    venue_clock: datetime
+    venue_clock: ExecutionClock
     reason: str | None = None
     price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     quantity: float | None = Field(default=None, gt=0, allow_inf_nan=False)
