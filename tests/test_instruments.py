@@ -1,8 +1,28 @@
 from datetime import date
+from unittest.mock import patch
 
-from pydantic import TypeAdapter
+import pytest
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from joseph_api import AssetType, Exchange, Future, InstrumentRegistry, Option
+from joseph_api import (
+    AssetType,
+    CryptoBaseAsset,
+    CryptoInstrument,
+    CryptoProduct,
+    Currency,
+    Exchange,
+    Future,
+    Instrument,
+    InstrumentRegistry,
+    Option,
+    Stock,
+)
+from joseph_api.symbol_utils import (
+    InternalSymbolMixin,
+    format_internal_symbol,
+    parse_internal_symbol,
+    validate_symbol_contract,
+)
 
 
 def test_future_round_trips():
@@ -38,3 +58,124 @@ def test_option_and_registry():
     )
     assert o.strike == 4000.0 and o.exercise_style == "european"
     assert InstrumentRegistry() is not None
+
+
+@pytest.mark.parametrize("base", list(CryptoBaseAsset))
+@pytest.mark.parametrize("first_product", list(CryptoProduct))
+def test_crypto_qualified_lookup_precedes_bare_fallback(base, first_product):
+    raw = f"{base}USDT"
+    spot = CryptoInstrument.create(
+        product=CryptoProduct.SPOT, exchange_symbol=raw, base_asset=base, quote_asset=Currency.USDT
+    )
+    perpetual = CryptoInstrument.create(
+        product=CryptoProduct.LINEAR_PERP,
+        exchange_symbol=raw,
+        base_asset=base,
+        quote_asset=Currency.USDT,
+        settlement_asset=Currency.USDT,
+    )
+    first, second = (spot, perpetual) if first_product == CryptoProduct.SPOT else (perpetual, spot)
+    registry = InstrumentRegistry()
+    registry.register(first)
+    for expected in (first, second):
+        with patch.object(registry, "get", wraps=registry.get) as fallback:
+            with pytest.raises(ValueError, match="qualified"):
+                registry.get_crypto(raw)
+            fallback.assert_not_called()
+            assert registry.get_crypto(expected.symbol) is expected
+            fallback.assert_called_once_with(expected.symbol)
+        with pytest.raises(ValueError, match="qualified"):
+            registry.get(raw)
+        if expected is first:
+            registry.register(second)
+
+    assert spot.symbol == f"BINANCE.SPOT:{raw}"
+    assert perpetual.symbol == f"BINANCE.LINEAR_PERP:{raw}:USDT"
+    assert registry.get_crypto(spot.symbol).settlement_asset is None
+    assert registry.get_crypto(perpetual.symbol).settlement_asset == Currency.USDT
+    for instrument in (spot, perpetual):
+        parsed = parse_internal_symbol(instrument.symbol)
+        assert validate_symbol_contract(instrument.symbol) == parsed
+        assert parsed == (Exchange.BINANCE, instrument.symbol.split(".", 1)[1])
+        assert format_internal_symbol(*parsed) == instrument.symbol
+        assert CryptoInstrument.model_validate_json(instrument.model_dump_json()) == instrument
+        assert registry.get_crypto(instrument.symbol).exchange_symbol == raw
+
+    # The same bare code resolves through the unguarded legacy route.
+    legacy_registry = InstrumentRegistry()
+    legacy = Stock.create(raw, Exchange.NYSE, asset_type=AssetType.STOCK)
+    legacy_registry.register(legacy)
+    assert legacy_registry.get(raw) is legacy
+    assert legacy_registry.get(f"NYSE.{raw}") is legacy
+    assert legacy.currency == Currency.USD
+
+
+def test_legacy_symbol_mixin_cannot_expose_crypto_suffix_as_venue_code():
+    class LegacySymbol(InternalSymbolMixin, BaseModel):
+        symbol: str
+
+    legacy = LegacySymbol(symbol="CFFEX.IF2412")
+    assert legacy.exchange == Exchange.CFFEX
+    assert legacy.exchange_symbol == "IF2412"
+    assert legacy.model_dump_json() == '{"symbol":"CFFEX.IF2412"}'
+    assert LegacySymbol.model_validate_json(legacy.model_dump_json()) == legacy
+    for route in ("BINANCE.SPOT:BTCUSDT", "BINANCE.LINEAR_PERP:BTCUSDT:USDT"):
+        with pytest.raises(ValidationError, match=r"InstrumentRegistry.get_crypto"):
+            LegacySymbol(symbol=route)
+        with pytest.raises(ValueError, match=r"InstrumentRegistry.get_crypto"):
+            _ = legacy.model_copy(update={"symbol": route}).exchange_symbol
+
+
+def test_crypto_construction_and_atomic_registration_reject_conflicts():
+    values = {
+        "symbol": "BINANCE.SPOT:BTCUSDT",
+        "exchange_symbol": "BTCUSDT",
+        "exchange": "BINANCE",
+        "asset_type": "CRYPTO",
+        "product": "SPOT",
+        "base_asset": "BTC",
+        "quote_asset": "USDT",
+    }
+    first = CryptoInstrument.model_validate(values)
+    second = CryptoInstrument.model_validate(
+        values
+        | {"symbol": "BINANCE.SPOT:ETHUSDT", "exchange_symbol": "ETHUSDT", "base_asset": "ETH"}
+    )
+    for changes in (
+        {"quote_asset": None},
+        {"quote_asset": "USD"},
+        {"currency": "USD"},
+        {"settlement_asset": "USDT"},
+        {"base_asset": "ETH"},
+        {"exchange_symbol": "BTCUSDT:"},
+        {"exchange_symbol": "BTCUSDT."},
+        {"exchange_symbol": ""},
+        {"symbol": "BINANCE.BTCUSDT"},
+        {"exchange": "UNKNOWN"},
+        {"product": "INVERSE"},
+        {"undocumented": "field"},
+    ):
+        with pytest.raises(ValidationError):
+            CryptoInstrument.model_validate(values | changes)
+    with pytest.raises(ValidationError, match="quote_asset"):
+        CryptoInstrument.model_validate({k: v for k, v in values.items() if k != "quote_asset"})
+    with pytest.raises(ValidationError, match="settles"):
+        CryptoInstrument.model_validate(
+            values | {"symbol": "BINANCE.LINEAR_PERP:BTCUSDT:USDT", "product": "LINEAR_PERP"}
+        )
+    with pytest.raises(ValidationError, match="explicit crypto profile"):
+        Instrument.model_validate(values)
+
+    registry = InstrumentRegistry()
+    registry.register(first)
+    registry.register(first)
+    invalid = first.model_copy(update={"base_asset": CryptoBaseAsset.ETH})
+    with pytest.raises(ValueError, match="disagrees"):
+        registry.register(invalid)
+    with pytest.raises(ValueError, match="disagrees"):
+        registry.register_many([second, invalid])
+    assert registry.list_all() == [first]
+    assert registry.get_or_none(second.symbol) is None
+    assert registry.get_crypto(first.symbol).currency == Currency.USDT
+    registry.register_many([second, first])
+    assert registry.get_crypto(second.symbol) is second

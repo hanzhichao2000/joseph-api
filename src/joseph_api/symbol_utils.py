@@ -11,7 +11,7 @@ from typing import Any, ClassVar
 
 from pydantic import computed_field, field_validator
 
-from joseph_api.enums import Exchange
+from joseph_api.enums import CryptoBaseAsset, CryptoProduct, Currency, Exchange
 
 __test_case_metadata__ = {
     "defaults": {"components": ("models",), "domains": ("asset-independent",)},
@@ -45,13 +45,16 @@ def extract_variety_and_date(exchange_symbol: str) -> tuple[str, str]:
 
 
 def parse_internal_symbol(symbol: str) -> tuple[Exchange, str]:
-    """Parse internal symbol into (Exchange, exchange_symbol).
+    """Split an internal symbol into its exchange and internal suffix.
+
+    Crypto suffixes preserve product qualification. Read the venue code from
+    the corresponding registered CryptoInstrument for routing.
 
     Args:
         symbol: Internal symbol (e.g., "CFFEX.IF2506")
 
     Returns:
-        Tuple of (Exchange enum, exchange_symbol string)
+        Tuple of (Exchange enum, internal suffix)
 
     Raises:
         ValueError: If symbol is not in "EXCHANGE.SYMBOL" format
@@ -65,7 +68,7 @@ def parse_internal_symbol(symbol: str) -> tuple[Exchange, str]:
     if not symbol or "." not in symbol:
         raise ValueError(f"Symbol must be in internal format 'EXCHANGE.SYMBOL', got: '{symbol}'")
 
-    exchange_str, exchange_symbol = symbol.split(".", 1)
+    exchange_str, suffix = symbol.split(".", 1)
 
     try:
         exchange = Exchange(exchange_str)
@@ -75,15 +78,17 @@ def parse_internal_symbol(symbol: str) -> tuple[Exchange, str]:
             f"Valid exchanges: {[e.value for e in Exchange]}"
         )
 
-    return exchange, exchange_symbol
+    if exchange == Exchange.BINANCE:
+        _validate_crypto_route(symbol)
+    return exchange, suffix
 
 
 def format_internal_symbol(exchange: Exchange, exchange_symbol: str) -> str:
-    """Format exchange and symbol into internal symbol format.
+    """Join an exchange and internal suffix into an internal symbol.
 
     Args:
         exchange: Exchange enum value
-        exchange_symbol: Exchange-specific symbol (e.g., "IF2506")
+        exchange_symbol: Internal suffix (e.g., "IF2506" or "SPOT:BTCUSDT")
 
     Returns:
         Internal symbol string (e.g., "CFFEX.IF2506")
@@ -132,7 +137,7 @@ def validate_symbol_contract(symbol: str) -> tuple[Exchange, str]:
     - Double-prefixed symbols (e.g., "CFFEX.CFFEX.IF2506")
 
     Returns:
-        (Exchange, exchange_symbol) tuple if valid.
+        (Exchange, internal suffix) tuple if valid.
 
     Raises:
         ValueError: If symbol is malformed.
@@ -158,8 +163,28 @@ def validate_symbol_contract(symbol: str) -> tuple[Exchange, str]:
     return parse_internal_symbol(symbol)
 
 
+def _crypto_symbol(product: CryptoProduct, base: CryptoBaseAsset) -> str:
+    raw_code = f"{base}{Currency.USDT}"
+    suffix = f":{Currency.USDT}" if product == CryptoProduct.LINEAR_PERP else ""
+    return f"{Exchange.BINANCE}.{product}:{raw_code}{suffix}"
+
+
+_CRYPTO_ROUTES = frozenset(
+    _crypto_symbol(product, base) for product in CryptoProduct for base in CryptoBaseAsset
+)
+
+
+def _validate_crypto_route(symbol: str) -> str:
+    if symbol not in _CRYPTO_ROUTES:
+        raise ValueError("crypto routing requires a supported product-qualified symbol")
+    return symbol
+
+
+_CRYPTO_MIXIN_ERROR = "resolve the qualified crypto route with InstrumentRegistry.get_crypto"
+
+
 class InternalSymbolMixin:
-    """Mixin for Pydantic models that store symbol in internal format.
+    """Mixin for Pydantic models exposing a legacy exchange symbol.
 
     Provides:
     - Symbol format validation at creation time
@@ -180,7 +205,9 @@ class InternalSymbolMixin:
     @classmethod
     def _validate_symbol_format(cls, v: str) -> str:
         """Validate canonical symbol contract format, including malformed prefixes."""
-        validate_symbol_contract(v)
+        exchange, _ = validate_symbol_contract(v)
+        if exchange == Exchange.BINANCE:
+            raise ValueError(_CRYPTO_MIXIN_ERROR)
         return v
 
     @computed_field  # type: ignore[prop-decorator]
@@ -193,7 +220,10 @@ class InternalSymbolMixin:
     @property
     def exchange_symbol(self) -> str:
         """Exchange-specific symbol (e.g., 'IF2506')."""
-        return parse_internal_symbol(self.symbol)[1]  # type: ignore[attr-defined]
+        exchange, suffix = parse_internal_symbol(self.symbol)  # type: ignore[attr-defined]
+        if exchange == Exchange.BINANCE:
+            raise ValueError(_CRYPTO_MIXIN_ERROR)
+        return suffix
 
     def model_dump(self, **kwargs: Any) -> dict[str, Any]:
         """Override to exclude computed symbol fields by default."""

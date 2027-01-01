@@ -7,6 +7,10 @@ import pytest
 from pydantic import ValidationError
 
 from joseph_api import (
+    CryptoQuantity,
+    CryptoQuantityRule,
+    CryptoQuantityScope,
+    EpochTimestamp,
     ExecutionReport,
     ExecutionReportKind,
     LogicalOrder,
@@ -15,6 +19,8 @@ from joseph_api import (
     OrderBookSnapshot,
     OrderCommand,
     PhysicalOrder,
+    QuantityRuleStatus,
+    check_crypto_quantity,
     execution,
     venue,
 )
@@ -462,3 +468,171 @@ def test_execution_clock_wire_precision(order, fill):
         }
         assert getattr(type(obj).model_validate_json(wire), field).epoch_ns == expected.epoch_ns
     assert physical.as_command().as_of == first
+
+
+@pytest.fixture
+def quantity_scope():
+    return CryptoQuantityScope(
+        symbol="BINANCE.SPOT:BTCUSDT",
+        order_type="LIMIT",
+        source="synthetic",
+        version="v1",
+        required_filters=("lot",),
+        event_time=EpochTimestamp(value=20, unit="ms"),
+        cutoff=EpochTimestamp(value=10, unit="ms"),
+    )
+
+
+@pytest.fixture
+def quantity_rule(quantity_scope):
+    return CryptoQuantityRule(
+        symbol=quantity_scope.symbol,
+        order_type="LIMIT",
+        unit="BTC",
+        source=quantity_scope.source,
+        version=quantity_scope.version,
+        filter_id="lot",
+        step="0.00001",
+        effective_from=EpochTimestamp(value=0, unit="us"),
+        effective_until=EpochTimestamp(value=100, unit="ms"),
+        first_known=EpochTimestamp(value=5000, unit="us"),
+    )
+
+
+def test_crypto_quantity_uses_only_pinned_filters(quantity_scope, quantity_rule):
+    quantity = CryptoQuantity(text="0.00003000", unit="BTC")
+    v2 = quantity_rule.model_copy(update={"version": "v2", "step": "0.001"})
+    result = check_crypto_quantity(quantity, (quantity_rule, v2), scope=quantity_scope)
+    assert result.status == QuantityRuleStatus.VALID
+    assert result.matched_rules == (quantity_rule,)
+    assert type(result).model_validate_json(result.model_dump_json()) == result
+    with pytest.raises(ValidationError, match="exactly one outcome"):
+        type(result).model_validate(result.model_dump() | {"matched_rules": ()})
+    with pytest.raises(ValidationError, match="selected quantity scope"):
+        type(result).model_validate(result.model_dump() | {"matched_rules": (v2,)})
+
+    v2_scope = quantity_scope.model_copy(update={"version": "v2"})
+    invalid = check_crypto_quantity(quantity, (quantity_rule, v2), scope=v2_scope)
+    assert invalid.status == QuantityRuleStatus.INVALID
+    assert invalid.failed_filters == ("lot",)
+    with pytest.raises(ValueError, match="valid rule evidence"):
+        invalid.project()
+
+    off_step = CryptoQuantity(text="0.000031", unit="BTC")
+    assert check_crypto_quantity(off_step, (quantity_rule,), scope=quantity_scope).status == (
+        QuantityRuleStatus.INVALID
+    )
+    conflict = quantity_rule.model_copy(update={"step": "0.00002"})
+    for rules in ((quantity_rule, conflict, v2), (conflict, v2, quantity_rule)):
+        unverified = check_crypto_quantity(quantity, rules, scope=quantity_scope)
+        assert unverified.status == QuantityRuleStatus.UNVERIFIED
+        assert unverified.ambiguous_filters == ("lot",)
+        with pytest.raises(ValueError, match="valid rule evidence"):
+            unverified.project()
+    perpetual_scope = v2_scope.model_copy(update={"symbol": "BINANCE.LINEAR_PERP:BTCUSDT:USDT"})
+    perpetual_rule = v2.model_copy(update={"symbol": perpetual_scope.symbol})
+    assert check_crypto_quantity(quantity, (perpetual_rule,), scope=perpetual_scope).status == (
+        QuantityRuleStatus.INVALID
+    )
+
+
+@pytest.mark.parametrize(
+    "scope_changes, rule_changes",
+    [
+        ({"symbol": "BINANCE.LINEAR_PERP:BTCUSDT:USDT"}, {}),
+        ({"order_type": "MARKET"}, {}),
+        ({"source": "other"}, {}),
+        ({"cutoff": EpochTimestamp(value=4999, unit="us")}, {}),
+        ({"event_time": EpochTimestamp(value=100, unit="ms")}, {}),
+        ({"event_time": EpochTimestamp(value=-1, unit="us")}, {}),
+        ({}, {"unit": "contracts"}),
+        ({}, {"first_known": None}),
+    ],
+)
+def test_crypto_quantity_rejects_missing_rule_evidence(
+    quantity_scope, quantity_rule, scope_changes, rule_changes
+):
+    verified = check_crypto_quantity(
+        CryptoQuantity(text="0.00003", unit="BTC"),
+        (quantity_rule.model_copy(update=rule_changes),),
+        scope=quantity_scope.model_copy(update=scope_changes),
+    )
+    assert verified.status == QuantityRuleStatus.UNVERIFIED
+    assert verified.missing_filters == ("lot",)
+
+
+def test_crypto_quantity_requires_all_filters_and_exact_execution_projection(
+    quantity_scope, quantity_rule
+):
+    both = quantity_scope.model_copy(
+        update={"required_filters": ("lot", "general"), "cutoff": quantity_rule.first_known}
+    )
+    general = quantity_rule.model_copy(
+        update={"filter_id": "general", "order_type": "ALL", "step": "0.00002"}
+    )
+    quantity = CryptoQuantity(text="0.00003000", unit="BTC")
+    assert check_crypto_quantity(quantity, (quantity_rule,), scope=both).missing_filters == (
+        "general",
+    )
+    assert check_crypto_quantity(quantity, (quantity_rule, general), scope=both).failed_filters == (
+        "general",
+    )
+    assert (
+        check_crypto_quantity(
+            CryptoQuantity(text="0.00004000", unit="BTC"), (quantity_rule, general), scope=both
+        ).status
+        == QuantityRuleStatus.VALID
+    )
+    result = check_crypto_quantity(quantity, (quantity_rule,), scope=quantity_scope)
+    assert result.source_quantity == quantity
+    assert result.project().model_dump() == {"exact_quantity": "0.00003", "quantity": 0.00003}
+
+    order = {
+        "order_id": "o",
+        "symbol": quantity_scope.symbol,
+        "side": "BUY",
+        "offset": "OPEN",
+        "type": "LIMIT",
+        "price": 99,
+        "as_of": "2025-01-01T00:00:00Z",
+    }
+    report = {
+        "report_id": "r",
+        "order_id": "o",
+        "kind": ExecutionReportKind.FILL,
+        "gateway_id": "g",
+        "venue_clock": "2025-01-01T00:00:00Z",
+        "trading_day": "2025-01-01",
+        "price": 99,
+    }
+    for model, fields in ((OrderCommand, order), (ExecutionReport, report)):
+        values = fields | result.project().model_dump()
+        assert model.model_validate(values).exact_quantity == "0.00003"
+        with pytest.raises(ValidationError, match="canonical"):
+            model.model_validate(values | {"exact_quantity": quantity.text})
+        with pytest.raises(ValidationError, match="must match"):
+            model.model_validate(values | {"quantity": 0.00004})
+
+
+@pytest.mark.parametrize("text", ["NaN", "Infinity", "1e-5", "0", "-1", 0.00001, "0.1\n"])
+def test_crypto_quantity_rejects_nonpositive_or_non_decimal_evidence(text, quantity_rule):
+    with pytest.raises(ValidationError):
+        CryptoQuantity.model_validate({"text": text, "unit": "BTC"})
+    with pytest.raises(ValidationError):
+        CryptoQuantityRule.model_validate(quantity_rule.model_dump() | {"step": text})
+
+
+def test_crypto_quantity_does_not_depend_on_decimal_context(quantity_scope, quantity_rule):
+    quantity = CryptoQuantity(text="123456789012345678901234567890.00003", unit="BTC")
+    assert check_crypto_quantity(quantity, (quantity_rule,), scope=quantity_scope).status == (
+        QuantityRuleStatus.VALID
+    )
+    tiny = "0." + "0" * 350 + "1"
+    result = check_crypto_quantity(
+        CryptoQuantity(text=tiny, unit="BTC"),
+        (quantity_rule.model_copy(update={"step": tiny}),),
+        scope=quantity_scope,
+    )
+    assert result.status == QuantityRuleStatus.VALID
+    with pytest.raises(ValidationError):
+        result.project()

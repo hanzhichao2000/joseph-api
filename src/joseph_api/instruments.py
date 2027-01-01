@@ -22,13 +22,22 @@ from collections.abc import Iterable
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, model_validator
 
-from .enums import EXCHANGE_DEFAULT_CURRENCY, AssetType, Currency, Exchange
+from .enums import (
+    EXCHANGE_DEFAULT_CURRENCY,
+    AssetType,
+    CryptoBaseAsset,
+    CryptoProduct,
+    Currency,
+    Exchange,
+)
+from .symbol_utils import _crypto_symbol, _validate_crypto_route
 
 __test_case_metadata__ = {"defaults": {"components": ("models",), "domains": ("futures",)}}
 
 __all__ = [
+    "CryptoInstrument",
     "Future",
     "Instrument",
     "InstrumentRegistry",
@@ -245,6 +254,12 @@ class Instrument(BaseModel):
         3. Normalizes product case to match exchange_symbol
         4. Sets default currency based on exchange if not specified
         """
+        if self.exchange == Exchange.BINANCE:
+            if not isinstance(self, CryptoInstrument):
+                raise ValueError("Binance instruments require an explicit crypto profile")
+            # CryptoInstrument validates its full metadata without legacy defaults.
+            return self
+
         # Validate internal symbol format
         if "." not in self.symbol:
             raise ValueError(f"Symbol must be in format 'EXCHANGE.SYMBOL', got: {self.symbol}")
@@ -271,6 +286,52 @@ class Instrument(BaseModel):
             self.currency = EXCHANGE_DEFAULT_CURRENCY.get(self.exchange, Currency.USD)
 
         return self
+
+
+class CryptoInstrument(Instrument):
+    """Explicit Binance BTC/ETH spot or USDT linear perpetual route."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
+
+    symbol: StrictStr
+    exchange_symbol: StrictStr
+    exchange: Literal[Exchange.BINANCE] = Exchange.BINANCE
+    asset_type: Literal[AssetType.CRYPTO] = AssetType.CRYPTO
+    product: CryptoProduct
+    currency: Literal[Currency.USDT] = Currency.USDT
+    base_asset: CryptoBaseAsset
+    quote_asset: Literal[Currency.USDT]
+    settlement_asset: Literal[Currency.USDT] | None = None
+
+    @model_validator(mode="after")
+    def _validate_crypto_profile(self) -> "CryptoInstrument":
+        if self.exchange_symbol != f"{self.base_asset}{self.quote_asset}":
+            raise ValueError("raw venue code disagrees with base and quote assets")
+        settlement = self.quote_asset if self.product == CryptoProduct.LINEAR_PERP else None
+        if self.settlement_asset != settlement:
+            raise ValueError("only the linear perpetual settles in the quote asset")
+        if self.symbol != _crypto_symbol(self.product, self.base_asset):
+            raise ValueError("symbol disagrees with the crypto profile")
+        return self
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        product: CryptoProduct,
+        exchange_symbol: str,
+        base_asset: CryptoBaseAsset,
+        quote_asset: Literal[Currency.USDT],
+        settlement_asset: Literal[Currency.USDT] | None = None,
+    ) -> "CryptoInstrument":
+        return cls(
+            symbol=_crypto_symbol(product, base_asset),
+            exchange_symbol=exchange_symbol,
+            product=product,
+            base_asset=base_asset,
+            quote_asset=quote_asset,
+            settlement_asset=settlement_asset,
+        )
 
 
 class Future(Instrument):
@@ -524,8 +585,22 @@ class InstrumentRegistry:
         self._registry = {}
 
     def register(self, instrument: Instrument) -> None:
-        """Register an instrument in the global registry."""
+        """Register an instrument, rejecting inconsistent crypto metadata."""
+        self._check_registration(instrument)
         self._registry[instrument.symbol] = instrument
+
+    def _check_registration(self, instrument: Instrument) -> None:
+        prior = self._registry.get(instrument.symbol)
+        if isinstance(instrument, CryptoInstrument):
+            CryptoInstrument.model_validate(instrument)
+            if prior is not None and prior != instrument:
+                raise ValueError(f"conflicting crypto instrument: {instrument.symbol}")
+        elif (
+            isinstance(prior, CryptoInstrument)
+            or instrument.exchange == Exchange.BINANCE
+            or instrument.symbol.startswith(f"{Exchange.BINANCE}.")
+        ):
+            raise ValueError("Binance instruments require an explicit crypto profile")
 
     def register_many(self, instruments: Iterable[Instrument]) -> None:
         """Atomically register a validated batch without exposing partial state."""
@@ -536,6 +611,7 @@ class InstrumentRegistry:
                 raise TypeError("register_many requires Instrument instances")
             if instrument.symbol in symbols:
                 raise ValueError(f"duplicate instrument symbol in batch: {instrument.symbol}")
+            self._check_registration(instrument)
             symbols.add(instrument.symbol)
         replacement = self._registry.copy()
         for instrument in batch:
@@ -570,6 +646,8 @@ class InstrumentRegistry:
 
         for instrument in self._registry.values():
             if instrument.exchange_symbol == symbol:
+                if isinstance(instrument, CryptoInstrument):
+                    raise ValueError("crypto routing requires a product-qualified symbol")
                 exchange_symbol_matches.append(instrument)
 
         if not exchange_symbol_matches:
@@ -584,6 +662,13 @@ class InstrumentRegistry:
             f"Ambiguous exchange symbol '{symbol}' matches multiple exchanges: "
             f"{exchanges}. Please specify exchange using format 'EXCHANGE.{symbol}'"
         )
+
+    def get_crypto(self, symbol: str) -> CryptoInstrument:
+        """Look up a validated crypto route without a bare-symbol fallback."""
+        instrument = self.get(_validate_crypto_route(symbol))
+        if not isinstance(instrument, CryptoInstrument):
+            raise TypeError(f"no crypto profile for {symbol}")
+        return instrument
 
     def get_or_none(self, symbol: str) -> Instrument | None:
         """Safe version of get() that returns None if instrument not found."""
