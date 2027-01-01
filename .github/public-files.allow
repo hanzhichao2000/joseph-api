@@ -12,6 +12,9 @@ src/joseph_api/__init__.py
 src/joseph_api/auth.py
 src/joseph_api/canonical_hash.py
 src/joseph_api/cost.py
+src/joseph_api/crypto_evidence.py
+src/joseph_api/crypto_market.py
+src/joseph_api/crypto_quantity.py
 src/joseph_api/enums.py
 src/joseph_api/env.py
 src/joseph_api/execution.py

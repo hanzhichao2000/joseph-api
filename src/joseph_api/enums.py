@@ -6,7 +6,7 @@ from enum import StrEnum
 class Exchange(StrEnum):
     """Exchange enumeration.
 
-    Values correspond to standard exchange codes used in China futures market.
+    Values identify the exchange or venue in an internal symbol.
     """
 
     UNKNOWN = "UNKNOWN"  # Unknown or unspecified exchange
@@ -22,6 +22,7 @@ class Exchange(StrEnum):
     NYSE = "NYSE"  # New York Stock Exchange
     NYSE_ARCA = "NYSE_ARCA"  # NYSE Arca exchange
     NASDAQ = "NASDAQ"  # NASDAQ Stock Market
+    BINANCE = "BINANCE"
 
 
 class AssetType(StrEnum):
@@ -45,6 +46,21 @@ class Currency(StrEnum):
     EUR = "EUR"  # Euro
     JPY = "JPY"  # Japanese Yen
     GBP = "GBP"  # British Pound
+    USDT = "USDT"
+
+
+class CryptoProduct(StrEnum):
+    """Supported crypto market products."""
+
+    SPOT = "SPOT"
+    LINEAR_PERP = "LINEAR_PERP"
+
+
+class CryptoBaseAsset(StrEnum):
+    """Base assets of the supported crypto instruments."""
+
+    BTC = "BTC"
+    ETH = "ETH"
 
 
 # Default currency mapping by exchange
