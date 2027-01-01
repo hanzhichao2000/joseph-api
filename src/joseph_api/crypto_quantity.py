@@ -137,6 +137,9 @@ class CryptoQuantityCheck(_RevalidatedCryptoRecord):
 
     @property
     def failed_filters(self) -> tuple[str, ...]:
+        return type(self).model_validate(self)._failed_filters()
+
+    def _failed_filters(self) -> tuple[str, ...]:
         numerator, denominator = Decimal(self.source_quantity.text).as_integer_ratio()
         failed = []
         for rule in self.matched_rules:
@@ -147,8 +150,11 @@ class CryptoQuantityCheck(_RevalidatedCryptoRecord):
 
     @property
     def status(self) -> QuantityRuleStatus:
+        return type(self).model_validate(self)._status()
+
+    def _status(self) -> QuantityRuleStatus:
         projected = float(self.source_quantity.text)
-        if not isfinite(projected) or projected <= 0 or self.failed_filters:
+        if not isfinite(projected) or projected <= 0 or self._failed_filters():
             return QuantityRuleStatus.INVALID
         if self.missing_filters or self.ambiguous_filters:
             return QuantityRuleStatus.UNVERIFIED
@@ -156,10 +162,11 @@ class CryptoQuantityCheck(_RevalidatedCryptoRecord):
 
     def project(self) -> ExactQuantityProjection:
         """Project a verified quantity using the execution DTO's canonical format."""
-        status = self.status
+        verified = type(self).model_validate(self)
+        status = verified._status()
         if status != QuantityRuleStatus.VALID:
             raise ValueError(f"quantity projection requires valid rule evidence: {status}")
-        text = format(Decimal(self.source_quantity.text), "f")
+        text = format(Decimal(verified.source_quantity.text), "f")
         canonical = text.rstrip("0").rstrip(".") if "." in text else text
         return ExactQuantityProjection(exact_quantity=canonical, quantity=float(canonical))
 

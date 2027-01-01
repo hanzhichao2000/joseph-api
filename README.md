@@ -69,7 +69,8 @@ Use `CryptoInstrument` with explicit base and quote assets. Pass `settlement_ass
 for a linear perpetual and omit settlement for spot. The raw venue code is `exchange_symbol`.
 The registry requires the qualified route even when just one product is registered.
 General instrument construction and both registry entry points require a crypto profile
-when the asset type is explicitly `CRYPTO`.
+when the asset type is explicitly `CRYPTO`. Registration requires typed exchange and crypto
+profile fields. Use model validation to normalize a profile before registering it.
 Lookups also check this requirement when a registered legacy instrument's asset type changes.
 The generic symbol split preserves the full suffix, such as `LINEAR_PERP:BTCUSDT:USDT`.
 For venue routing, use the `exchange_symbol` of the profile returned by
@@ -104,10 +105,12 @@ required filter IDs, effective event time and decision cutoff. Pass it to `check
 with a `CryptoQuantity` carrying the source decimal text and unit and the supplied rule records.
 The function validates the quantity, scope and each rule, including nested clocks and values
 set through unchecked copies. Constructing or reading a `CryptoQuantityCheck` validates the
-same nested records before interpreting its filter outcomes. Each required filter needs one
-applicable step. Missing or ambiguous evidence is unverified. A failed step or a float projection that becomes infinite
-or underflows to zero makes the result invalid. A valid result's `project()` returns the
-positive finite `quantity` and canonical `exact_quantity` used by execution. For example, the
+same nested records. Rule iterables are validated item by item in iteration order. Reading
+`status` or calling `project()` rechecks the evidence. Each required filter
+needs one applicable step. Missing or ambiguous evidence is unverified. A failed step or a
+float projection that becomes infinite or underflows to zero makes the result invalid.
+A valid result's `project()` returns the positive finite `quantity` and canonical
+`exact_quantity` used by execution. For example, the
 source text `0.00003000` survives in the check while the projected exact field is `0.00003`.
 Check price precision, notional and eligibility in the caller.
 
@@ -118,10 +121,13 @@ source, dataset and an archive, REST or stream locator. Archive locators carry t
 partition, verified file SHA-256 and row position. REST uses a request ID and row position.
 Streams use a session ID and message position. Archive rows require a source revision, which
 can be the verified file digest when it identifies the revision. The optional `publication`
-field carries a separate `RevisionRecord`. Preserve both identities independently.
+field carries a separate `RevisionRecord`. Preserve both identities independently. Delivery
+validation checks each item in a publication file iterable in iteration order.
 
 `EpochTimestamp` carries the original signed integer and explicit `ms` or `us` unit and uses
 checked signed 64-bit UTC microseconds for comparison. `UtcWindow` reads a half-open interval.
+Timestamp comparisons, window membership and visibility checks require valid
+`EpochTimestamp` values. Use `SourceInterval` for durations.
 With `end_inclusive=True`, the exclusive end advances by one original source tick. Keep venue
 event, receipt and first-known clocks in `ObservationClocks`, and trade or funding event time
 in the observation. As-of use requires a known observation time at or before the cutoff, plus

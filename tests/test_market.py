@@ -1,5 +1,6 @@
 import json
 import math
+from collections import deque
 from datetime import UTC, date, datetime
 from itertools import permutations
 
@@ -753,6 +754,86 @@ def test_crypto_trade_revalidates_raw_evidence_before_filtering():
         for selection in (None, pin):
             with pytest.raises(ValidationError, match=field):
                 project_crypto_trades([rejected], cutoff=_at_ms(2000), pin=selection)
+
+
+@pytest.mark.parametrize("container", (list, tuple, iter, deque, frozenset))
+def test_crypto_trade_revalidates_publication_files_in_every_container(container):
+    delivery = _delivery(101, 0)
+    files = (
+        RevisionFile(path="trades.json", digest="digest", size=1),
+        RevisionFile(path="clock.json", digest="clock", size=2),
+    )
+    publication = RevisionRecord(
+        capability_id="fixture",
+        schema_version="1",
+        source="synthetic",
+        revision_id="published",
+        content_digest="digest",
+        files=files,
+    )
+    bad_file = files[0].model_copy(update={"path": "../trades.json"})
+    bad_publication = publication.model_copy(update={"files": container([bad_file])})
+    invalid = delivery.model_copy(
+        update={"source": delivery.source.model_copy(update={"publication": bad_publication})}
+    )
+    with pytest.raises(ValidationError, match=r"publication.files.0.path"):
+        project_crypto_trades([invalid], cutoff=_at_ms(2000))
+
+    expected = tuple(frozenset(files)) if container is frozenset else files
+    valid = delivery.model_copy(
+        update={
+            "source": delivery.source.model_copy(
+                update={"publication": publication.model_copy(update={"files": container(files)})}
+            )
+        }
+    )
+    view = project_crypto_trades([valid], cutoff=_at_ms(2000))
+    assert view.deliveries[0].source.publication.files == expected
+    assert CryptoTradeProjection.model_validate_json(view.model_dump_json()) == view
+
+
+@pytest.mark.parametrize(
+    "bad_time,error",
+    [
+        (SourceInterval(value=1_735_689_602, unit="s"), TypeError),
+        (SourceInterval(value=2**63, unit="us"), TypeError),
+        (_at_ms(2000).model_copy(update={"unit": "s"}), ValueError),
+        (_at_us(2000).model_copy(update={"value": 2**63}), ValueError),
+    ],
+)
+def test_crypto_utc_operations_reject_durations_and_invalid_timestamps(bad_time, error):
+    known = _at_ms(1000)
+    cutoff = _at_ms(2000)
+    window = UtcWindow(start=_at_ms(), end=_at_ms(3000))
+    clocks = ObservationClocks(first_known=known)
+    source = _rest()
+    funding = PublishedFundingRate(
+        instrument=_crypto_instrument(CryptoProduct.LINEAR_PERP),
+        source=source,
+        clocks=clocks,
+        event_time=known,
+        interval=SourceInterval(value=8, unit="h"),
+        rate="-0.0001",
+    )
+    for consume in (
+        known.agrees_with,
+        window.contains,
+        clocks.is_visible_at,
+        ObservationClocks().is_visible_at,
+        source.is_visible_at,
+        funding.is_visible_at,
+    ):
+        with pytest.raises(error):
+            consume(bad_time)
+    with pytest.raises(error):
+        window.model_copy(update={"end": bad_time}).contains(cutoff)
+    with pytest.raises(error):
+        ObservationClocks.model_construct(first_known=bad_time).is_visible_at(cutoff)
+    assert known.agrees_with(_at_us(1_000_999))
+    assert window.contains(cutoff)
+    assert funding.is_visible_at(cutoff)
+    assert funding.interval.microseconds == 8 * 3600 * 1_000_000
+    assert SourceInterval(value=8, unit="s").microseconds == 8_000_000
 
 
 def test_crypto_trade_replay_context_round_trips_with_or_without_executions(crypto_replay_context):

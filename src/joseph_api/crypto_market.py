@@ -22,6 +22,7 @@ from joseph_api.crypto_evidence import (
     _PositiveDecimal,
     _RevalidatedCryptoRecord,
     _Text,
+    _timestamp_microseconds,
     _UnsignedInt,
 )
 from joseph_api.enums import CryptoProduct
@@ -378,7 +379,7 @@ class _Candle(_Observation):
         return frozenset(("open", "high", "low", "close"))
 
     def _window_ended_at(self, cutoff: EpochTimestamp) -> bool:
-        return self.window.end_microseconds <= cutoff.microseconds
+        return self.window.end_microseconds <= _timestamp_microseconds(cutoff)
 
     @model_validator(mode="after")
     def _check_candle(self) -> Self:
@@ -415,10 +416,10 @@ class _SpotCandle(_Candle):
         return super()._required_clock_fields() | {"base_volume", "finality"}
 
     def is_visible_at(self, cutoff: EpochTimestamp) -> bool:
-        return self.closed is not None and super().is_visible_at(cutoff)
+        return super().is_visible_at(cutoff) and self.closed is not None
 
     def _has_closed_at(self, cutoff: EpochTimestamp) -> bool:
-        return self.closed is True and self._window_ended_at(cutoff)
+        return self._window_ended_at(cutoff) and self.closed is True
 
 
 class SpotClosedMinute(_SpotCandle):

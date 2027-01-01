@@ -1,9 +1,9 @@
 """Exact source evidence and UTC clocks for crypto market records."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, cast
 
 from pydantic import (
     AfterValidator,
@@ -26,9 +26,9 @@ _Digest = Annotated[StrictStr, Field(pattern=r"^[0-9a-fA-F]{64}$")]
 _MIN_US = -(2**63)
 _MAX_US = 2**63 - 1
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_TIMESTAMP_SCALES = {"us": 1, "ms": 1_000}
 _INTERVAL_SCALES = {
-    "us": 1,
-    "ms": 1_000,
+    **_TIMESTAMP_SCALES,
     "s": 1_000_000,
     "m": 60_000_000,
     "h": 3_600_000_000,
@@ -62,8 +62,10 @@ def _record_fields(value: object) -> object:
         value = dict(value)
     if isinstance(value, Mapping):
         return {key: _record_fields(item) for key, item in value.items()}
-    if isinstance(value, (tuple, list)):
-        return tuple(_record_fields(item) for item in value)
+    if not isinstance(value, (str, bytes, bytearray)) and (
+        isinstance(value, Iterable) or hasattr(type(value), "__getitem__")
+    ):
+        return tuple(_record_fields(item) for item in cast(Iterable[object], value))
     return value
 
 
@@ -84,20 +86,16 @@ class EpochTimestamp(_CryptoRecord):
 
     @model_validator(mode="after")
     def _check_range(self) -> Self:
-        if not _MIN_US <= self.value * _INTERVAL_SCALES[self.unit] <= _MAX_US:
-            raise ValueError("timestamp exceeds the signed 64-bit microsecond range")
+        _timestamp_microseconds(self)
         return self
 
     @property
     def microseconds(self) -> int:
-        return self.value * _INTERVAL_SCALES[self.unit]
+        return _timestamp_microseconds(self)
 
     def exclusive_end_microseconds(self) -> int:
         """Advance by one original tick for an inclusive source close."""
-        result = (self.value + 1) * _INTERVAL_SCALES[self.unit]
-        if result > _MAX_US:
-            raise OverflowError("exclusive close exceeds the signed 64-bit microsecond range")
-        return result
+        return _timestamp_microseconds(self, exclusive=True)
 
     def to_datetime(self) -> datetime:
         """Convert exactly to an aware UTC datetime within Python's calendar range."""
@@ -105,8 +103,29 @@ class EpochTimestamp(_CryptoRecord):
 
     def agrees_with(self, other: "EpochTimestamp") -> bool:
         """Compare times in their common, coarser source precision."""
-        scale = max(_INTERVAL_SCALES[self.unit], _INTERVAL_SCALES[other.unit])
-        return self.microseconds // scale == other.microseconds // scale
+        left = _timestamp_microseconds(self)
+        right = _timestamp_microseconds(other)
+        scale = max(_TIMESTAMP_SCALES[self.unit], _TIMESTAMP_SCALES[other.unit])
+        return left // scale == right // scale
+
+
+def _timestamp_microseconds(timestamp: EpochTimestamp, *, exclusive: bool = False) -> int:
+    """Validate an absolute clock before using it in timestamp arithmetic."""
+    if not isinstance(timestamp, EpochTimestamp):
+        raise TypeError("expected an EpochTimestamp")
+    if timestamp.unit not in ("us", "ms"):
+        raise ValueError("timestamp unit must be 'us' or 'ms'")
+    if type(timestamp.value) is not int:
+        raise ValueError("timestamp value must be an integer")
+    scale = _TIMESTAMP_SCALES[timestamp.unit]
+    result = timestamp.value * scale
+    if not _MIN_US <= result <= _MAX_US:
+        raise ValueError("timestamp exceeds the signed 64-bit microsecond range")
+    if exclusive:
+        result += scale
+        if result > _MAX_US:
+            raise OverflowError("exclusive close exceeds the signed 64-bit microsecond range")
+    return result
 
 
 class UtcWindow(_CryptoRecord):
@@ -122,18 +141,19 @@ class UtcWindow(_CryptoRecord):
             exclusive_end = self.end_microseconds
         except OverflowError as error:
             raise ValueError(str(error)) from error
-        if self.start.microseconds >= exclusive_end:
+        if _timestamp_microseconds(self.start) >= exclusive_end:
             raise ValueError("window must have a positive duration")
         return self
 
     @property
     def end_microseconds(self) -> int:
-        if self.end_inclusive:
-            return self.end.exclusive_end_microseconds()
-        return self.end.microseconds
+        return _timestamp_microseconds(self.end, exclusive=self.end_inclusive)
 
     def contains(self, timestamp: EpochTimestamp) -> bool:
-        return self.start.microseconds <= timestamp.microseconds < self.end_microseconds
+        point = _timestamp_microseconds(timestamp)
+        start = _timestamp_microseconds(self.start)
+        end = self.end_microseconds
+        return start <= point < end
 
 
 class SourceInterval(_CryptoRecord):
@@ -148,7 +168,8 @@ class SourceInterval(_CryptoRecord):
 
 
 def _known_at(first_known: EpochTimestamp | None, cutoff: EpochTimestamp) -> bool:
-    return first_known is not None and first_known.microseconds <= cutoff.microseconds
+    cutoff_us = _timestamp_microseconds(cutoff)
+    return first_known is not None and _timestamp_microseconds(first_known) <= cutoff_us
 
 
 class ObservationClocks(_CryptoRecord):
@@ -201,7 +222,8 @@ class SourceEvidence(_CryptoRecord):
 
     def is_visible_at(self, cutoff: EpochTimestamp) -> bool:
         """Check revision availability independently of row and publication metadata."""
-        return self.source_revision is None or _known_at(self.revision_first_known, cutoff)
+        known = _known_at(self.revision_first_known, cutoff)
+        return self.source_revision is None or known
 
 
 class SourceRevisionPin(_CryptoRecord):

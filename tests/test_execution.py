@@ -1,5 +1,6 @@
 import json
 import math
+from collections import deque
 from datetime import date, datetime
 from decimal import Decimal
 from sys import float_info
@@ -725,3 +726,75 @@ def test_crypto_quantity_check_validates_nested_inputs_in_each_constructor(
             CryptoQuantityCheck.model_validate(invalid)
         with pytest.raises(ValidationError, match=field):
             CryptoQuantityCheck.model_validate_json(invalid.model_dump_json(warnings=False))
+
+
+@pytest.mark.parametrize("container", [list, tuple, iter, deque, frozenset])
+@pytest.mark.parametrize("step", ["-0.00001", "0"])
+def test_crypto_quantity_check_revalidates_every_rule_container(
+    quantity_scope, quantity_rule, container, step
+):
+    quantity = CryptoQuantity(text="0.00003000", unit="BTC")
+    checked = check_crypto_quantity(quantity, [quantity_rule], scope=quantity_scope)
+    bad = quantity_rule.model_copy(update={"step": step})
+    with pytest.raises(ValidationError, match=r"matched_rules.0.step"):
+        CryptoQuantityCheck.model_validate(dict(checked) | {"matched_rules": container([bad])})
+
+
+@pytest.mark.parametrize("container", [list, tuple, iter, deque, frozenset])
+def test_crypto_quantity_check_keeps_valid_rule_order(quantity_scope, quantity_rule, container):
+    scope = quantity_scope.model_copy(update={"required_filters": ("lot", "general")})
+    general = quantity_rule.model_copy(update={"filter_id": "general"})
+    quantity = CryptoQuantity(text="0.00003000", unit="BTC")
+    checked = check_crypto_quantity(quantity, [quantity_rule, general], scope=scope)
+    rules = (general, quantity_rule)
+    expected = tuple(frozenset(rules)) if container is frozenset else rules
+    result = CryptoQuantityCheck.model_validate(dict(checked) | {"matched_rules": container(rules)})
+    assert result.matched_rules == expected
+    assert result.status == QuantityRuleStatus.VALID
+    assert result.project().quantity == 0.00003
+    assert CryptoQuantityCheck.model_validate_json(result.model_dump_json()) == result
+
+
+@pytest.mark.parametrize("value", ["lot", b"lot", bytearray(b"lot")])
+def test_crypto_quantity_check_does_not_treat_text_as_a_filter_collection(
+    quantity_scope, quantity_rule, value
+):
+    quantity = CryptoQuantity(text="0.00003000", unit="BTC")
+    checked = check_crypto_quantity(quantity, [quantity_rule], scope=quantity_scope)
+    with pytest.raises(ValidationError, match=r"scope.required_filters"):
+        CryptoQuantityCheck.model_validate(
+            dict(checked) | {"scope": dict(quantity_scope) | {"required_filters": value}}
+        )
+
+
+def test_crypto_quantity_check_revalidates_before_reading_status_or_projection(
+    quantity_scope, quantity_rule
+):
+    quantity = CryptoQuantity(text="0.00003000", unit="BTC")
+    checked = check_crypto_quantity(quantity, [quantity_rule], scope=quantity_scope)
+    for changes, error in (
+        ({"matched_rules": ()}, "one outcome"),
+        ({"scope": quantity_scope.model_copy(update={"version": "v2"})}, "selected quantity scope"),
+        ({"matched_rules": deque([quantity_rule.model_copy(update={"step": "0"})])}, "step"),
+        ({"matched_rules": [quantity_rule.model_copy(update={"step": "-0.00001"})]}, "step"),
+    ):
+        invalid = checked.model_copy(update=changes)
+        with pytest.raises(ValidationError, match=error):
+            _ = invalid.status
+        with pytest.raises(ValidationError, match=error):
+            _ = invalid.failed_filters
+        with pytest.raises(ValidationError, match=error):
+            invalid.project()
+
+    def once(visited):
+        visited.append(quantity_rule.filter_id)
+        yield quantity_rule
+
+    for accessor, expected in (
+        (lambda check: check.status, QuantityRuleStatus.VALID),
+        (lambda check: check.project().quantity, 0.00003),
+    ):
+        visited = []
+        copy = checked.model_copy(update={"matched_rules": once(visited)})
+        assert accessor(copy) == expected
+        assert visited == ["lot"]

@@ -592,7 +592,11 @@ class InstrumentRegistry:
     def _check_registration(self, instrument: Instrument) -> None:
         prior = self._registry.get(instrument.symbol)
         if isinstance(instrument, CryptoInstrument):
-            CryptoInstrument.model_validate(instrument)
+            validated = CryptoInstrument.model_validate(instrument)
+            if any(
+                type(value) is not type(getattr(validated, field)) for field, value in instrument
+            ):
+                raise ValueError("crypto instrument fields must use their validated types")
             if prior is not None and prior != instrument:
                 raise ValueError(f"conflicting crypto instrument: {instrument.symbol}")
         elif (
@@ -602,6 +606,8 @@ class InstrumentRegistry:
             or instrument.symbol.startswith(f"{Exchange.BINANCE}.")
         ):
             raise ValueError("crypto instruments require an explicit crypto profile")
+        if not isinstance(instrument.exchange, Exchange):
+            raise TypeError("instrument exchange must be an Exchange")
 
     def register_many(self, instruments: Iterable[Instrument]) -> None:
         """Atomically register a validated batch without exposing partial state."""

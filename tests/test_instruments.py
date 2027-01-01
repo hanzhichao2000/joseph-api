@@ -227,3 +227,30 @@ def test_lookup_rejects_legacy_instance_mutated_to_crypto():
     with pytest.raises(ValueError, match="explicit crypto profile"):
         registry.get(legacy.symbol)
     assert registry.get_or_none(legacy.symbol) is None
+
+
+@pytest.mark.parametrize(
+    "changes", [{"exchange": "BINANCE"}, {"asset_type": "CRYPTO"}, {"product": "SPOT"}]
+)
+def test_crypto_registration_rejects_copies_that_require_type_conversion(changes):
+    spot = CryptoInstrument.create(
+        product=CryptoProduct.SPOT,
+        exchange_symbol="BTCUSDT",
+        base_asset=CryptoBaseAsset.BTC,
+        quote_asset=Currency.USDT,
+    )
+    stock = Stock.create("SPY", Exchange.NYSE, asset_type=AssetType.STOCK)
+    bad = spot.model_copy(update=changes)
+    registry = InstrumentRegistry()
+    with pytest.raises((TypeError, ValueError), match="Exchange|validated types"):
+        registry.register(bad)
+    with pytest.raises((TypeError, ValueError), match="Exchange|validated types"):
+        registry.register_many([stock, bad])
+    assert not registry.list_all()
+    assert registry.list_by_exchange(Exchange.BINANCE) == []
+
+    registry.register_many([stock, spot])
+    assert registry.get_crypto(spot.symbol) is spot
+    assert registry.get(stock.symbol) is stock
+    assert registry.list_by_exchange("BINANCE") == [spot]
+    assert registry.list_by_exchange(Exchange.NYSE) == [stock]
